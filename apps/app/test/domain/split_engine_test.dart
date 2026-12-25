@@ -136,6 +136,45 @@ void main() {
       final aliBalances = AccountingEngine.recomputeBalancesMinor([aliPaid]);
       expect(aliBalances[AccountingEngine.expenseAccountId('Food')], 100000);
       expect(aliBalances[AccountingEngine.personAccountId('ali')], -100000);
+
+      final fxBill = SplitEngine.buildGroupBill(
+        id: 'g_fx',
+        groupId: 'tokyo',
+        totalMinor: 1000, // ¥1,000
+        currency: 'JPY',
+        baseCurrency: 'PKR',
+        fxRate: 1.85,
+        category: 'Food',
+        memo: 'Tokyo snacks',
+        occurredAt: now,
+        selfId: 'me',
+        paidByMemberId: 'me',
+        walletId: 'jpy_wallet',
+        participantIds: const ['me', 'ali', 'sara'],
+        mode: SplitMode.equal,
+      );
+      expect(fxBill.postings.fold(0, (s, p) => s + p.amountMinor), 0);
+      expect(fxBill.postings.fold(0, (s, p) => s + p.baseAmountMinor), 0);
+      expect(fxBill.postings.first.baseAmountMinor, -185000);
+      expect(fxBill.postings.first.fxRate, 1.85);
+
+      expect(
+        () => SplitEngine.buildGroupBill(
+          id: 'g_bad_fx',
+          groupId: 'tokyo',
+          totalMinor: 1000,
+          currency: 'JPY',
+          baseCurrency: 'PKR',
+          category: 'Food',
+          memo: 'Missing rate',
+          occurredAt: now,
+          selfId: 'me',
+          paidByMemberId: 'ali',
+          participantIds: const ['me', 'ali'],
+          mode: SplitMode.equal,
+        ),
+        throwsArgumentError,
+      );
     });
 
     test('debt_simplifier_reduces_chain_A_to_B_to_C_into_single_transfer', () {

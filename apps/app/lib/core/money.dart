@@ -6,33 +6,20 @@ import 'package:intl/intl.dart';
 /// Stateless utilities for exact integer minor-unit money handling.
 abstract final class Money {
   static const Map<String, int> _minorUnits = {
-    'PKR': 2,
-    'USD': 2,
-    'EUR': 2,
-    'GBP': 2,
-    'AED': 2,
-    'SAR': 2,
-    'INR': 2,
-    'CAD': 2,
-    'AUD': 2,
-    'JPY': 0,
+    'PKR': 2, 'USD': 2, 'EUR': 2, 'GBP': 2, 'AED': 2,
+    'SAR': 2, 'INR': 2, 'CAD': 2, 'AUD': 2, 'JPY': 0,
   };
 
   static const Map<String, String> _symbols = {
-    'PKR': 'Rs',
-    'USD': r'$',
-    'EUR': '€',
-    'GBP': '£',
-    'AED': 'AED',
-    'SAR': 'SAR',
-    'INR': '₹',
-    'CAD': r'C$',
-    'AUD': r'A$',
-    'JPY': '¥',
+    'PKR': 'Rs', 'USD': r'$', 'EUR': '€', 'GBP': '£', 'AED': 'AED',
+    'SAR': 'SAR', 'INR': '₹', 'CAD': r'C$', 'AUD': r'A$', 'JPY': '¥',
   };
 
   static final NumberFormat _wholeFormat = NumberFormat('#,##0', 'en_US');
-  static final RegExp _numericPattern = RegExp(r'^(\d+)(?:\.(\d*))?$');
+  // Accepts ungrouped digits, 3-digit grouping, or South-Asian lakh/crore grouping.
+  static final RegExp _numericPattern = RegExp(
+    r'^(\d+|\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})*,\d{3})(?:\.(\d*))?$',
+  );
   static final RegExp _leadingDotPattern = RegExp(r'^\.(\d+)$');
 
   /// Decimal digits for [currency] (2 for PKR/USD/etc., 0 for JPY).
@@ -55,10 +42,31 @@ abstract final class Money {
     return _symbols[code] ?? code;
   }
 
+  /// Converts [amountMinor] from [fromCurrency] to [toCurrency] using [fxRate]
+  /// (`1 fromCurrency = fxRate toCurrency`), adjusting for differing minor scales.
+  static int convertMinor(
+    int amountMinor, {
+    required String fromCurrency,
+    required String toCurrency,
+    required double fxRate,
+  }) {
+    final from = fromCurrency.trim().toUpperCase();
+    final to = toCurrency.trim().toUpperCase();
+    if (from == to) return amountMinor;
+    if (!fxRate.isFinite || fxRate <= 0) {
+      throw ArgumentError('Exchange rate must be a positive finite number.');
+    }
+    final converted = amountMinor * fxRate * minorScale(to) / minorScale(from);
+    if (!converted.isFinite) {
+      throw ArgumentError('Converted amount is out of range.');
+    }
+    return converted.round();
+  }
+
   /// Parses [raw] into exact integer minor units using pure string math.
   ///
-  /// Returns `null` for empty, malformed, or out-of-range inputs. Extra
-  /// fractional digits beyond [minorUnits] round half away from zero.
+  /// Returns `null` for empty, malformed, or out-of-range inputs (including
+  /// invalid comma grouping). Extra digits beyond [minorUnits] round half away from zero.
   static int? parseToMinor(String raw, {String currency = 'PKR'}) {
     final code = currency.trim().toUpperCase();
     final sym = symbolFor(code);
@@ -66,14 +74,14 @@ abstract final class Money {
     if (cleaned.isEmpty) return null;
 
     var negative = false;
-    final signAndToken = _stripSign(cleaned);
-    if (signAndToken.$1 != null) {
-      negative = signAndToken.$1!;
-      cleaned = signAndToken.$2;
+    final outerSign = _stripSign(cleaned);
+    if (outerSign.$1 != null) {
+      negative = outerSign.$1!;
+      cleaned = outerSign.$2;
     }
 
     cleaned = _stripCurrencyAffix(cleaned, code, sym).trim();
-    if (signAndToken.$1 == null) {
+    if (outerSign.$1 == null) {
       final innerSign = _stripSign(cleaned);
       if (innerSign.$1 != null) {
         negative = innerSign.$1!;
@@ -81,12 +89,12 @@ abstract final class Money {
       }
     }
 
-    cleaned = cleaned.replaceAll(',', '').trim();
+    cleaned = cleaned.trim();
     String intStr;
     String fracStr;
     final match = _numericPattern.firstMatch(cleaned);
     if (match != null) {
-      intStr = match.group(1)!;
+      intStr = match.group(1)!.replaceAll(',', '');
       fracStr = match.group(2) ?? '';
     } else {
       final dotMatch = _leadingDotPattern.firstMatch(cleaned);
@@ -104,8 +112,7 @@ abstract final class Money {
     if (magnitude == BigInt.zero) return 0;
 
     final signed = negative ? -magnitude : magnitude;
-    if (!signed.isValidInt) return null;
-    return signed.toInt();
+    return signed.isValidInt ? signed.toInt() : null;
   }
 
   /// Splits [amountMinor] into [whole] (with sign, symbol, commas) and
@@ -122,11 +129,7 @@ abstract final class Money {
     final intPart = (absValue ~/ scale).toInt();
     final fracPart = (absValue % scale).toInt();
 
-    final sign = amountMinor == 0
-        ? ''
-        : amountMinor < 0
-            ? '-'
-            : (signed ? '+' : '');
+    final sign = amountMinor == 0 ? '' : (amountMinor < 0 ? '-' : (signed ? '+' : ''));
     final resolvedSymbol = symbol ?? symbolFor(currency);
     final prefix = resolvedSymbol.isEmpty ? sign : '$sign$resolvedSymbol ';
     final whole = '$prefix${_wholeFormat.format(intPart)}';
@@ -142,12 +145,7 @@ abstract final class Money {
     bool signed = false,
     bool showDecimals = true,
   }) {
-    final parts = formatParts(
-      amountMinor,
-      currency: currency,
-      symbol: symbol,
-      signed: signed,
-    );
+    final parts = formatParts(amountMinor, currency: currency, symbol: symbol, signed: signed);
     return showDecimals ? '${parts.whole}${parts.decimal}' : parts.whole;
   }
 
@@ -181,12 +179,8 @@ abstract final class Money {
     final lower = value.toLowerCase();
     for (final token in tokens.toList()..sort((a, b) => b.length.compareTo(a.length))) {
       final tokenLower = token.toLowerCase();
-      if (lower.startsWith(tokenLower)) {
-        return value.substring(token.length);
-      }
-      if (lower.endsWith(tokenLower)) {
-        return value.substring(0, value.length - token.length);
-      }
+      if (lower.startsWith(tokenLower)) return value.substring(token.length);
+      if (lower.endsWith(tokenLower)) return value.substring(0, value.length - token.length);
     }
     return value;
   }

@@ -34,6 +34,7 @@ abstract final class SplitEngine {
     required DateTime occurredAt, required String selfId, required String paidByMemberId,
     required List<String> participantIds, required SplitMode mode,
     String? walletId, AccountClass fundingClass = AccountClass.asset,
+    String? baseCurrency, double? fxRate,
     Map<String, num> weightsOrValues = const {}, String? remainderReceiverId,
     String? sharedTabId, String? createdByUid,
   }) {
@@ -41,6 +42,7 @@ abstract final class SplitEngine {
     if (fundingClass != AccountClass.asset && fundingClass != AccountClass.liability) {
       throw ArgumentError('Wallet must be a cash/bank account or card/loan.');
     }
+    final conv = AccountingEngine.resolveBase(totalMinor, currency, baseCurrency: baseCurrency, fxRate: fxRate);
     final shares = allocate(
       totalMinor: totalMinor, participantIds: participantIds, mode: mode,
       weightsOrValues: weightsOrValues, remainderReceiverId: remainderReceiverId,
@@ -52,26 +54,47 @@ abstract final class SplitEngine {
       if (walletId == null || walletId.isEmpty) {
         throw ArgumentError('Choose the wallet used to pay this bill.');
       }
-      postings.add(Posting(accountId: walletId, accountClass: fundingClass, amountMinor: -totalMinor, currency: currency));
+      final baseShares = conv.fxRate == 1.0 && conv.baseAmountMinor == totalMinor
+          ? shares
+          : allocate(
+              totalMinor: conv.baseAmountMinor, participantIds: participantIds, mode: SplitMode.shares,
+              weightsOrValues: {for (final e in shares.entries) e.key: e.value},
+              remainderReceiverId: remainderReceiverId ?? (participantIds.contains(selfId) ? selfId : null),
+            );
+      postings.add(Posting(
+        accountId: walletId, accountClass: fundingClass, amountMinor: -totalMinor,
+        currency: conv.currency, baseAmountMinor: -conv.baseAmountMinor, fxRate: conv.fxRate,
+      ));
       if (myShare > 0) {
-        postings.add(Posting(accountId: AccountingEngine.expenseAccountId(category), accountClass: AccountClass.expense, amountMinor: myShare, currency: currency));
+        postings.add(Posting(
+          accountId: AccountingEngine.expenseAccountId(category, currency: conv.currency),
+          accountClass: AccountClass.expense, amountMinor: myShare, currency: conv.currency,
+          baseAmountMinor: baseShares[selfId] ?? 0, fxRate: conv.fxRate,
+        ));
       }
       for (final pid in participantIds) {
         final share = pid == selfId ? 0 : (shares[pid] ?? 0);
         if (share > 0) {
           postings.add(Posting(
             accountId: AccountingEngine.personAccountId(pid), accountClass: AccountClass.counterparty,
-            amountMinor: share, currency: currency, counterpartyId: pid,
+            amountMinor: share, currency: conv.currency, baseAmountMinor: baseShares[pid] ?? 0,
+            fxRate: conv.fxRate, counterpartyId: pid,
           ));
         }
       }
     } else {
       if (myShare <= 0) throw ArgumentError('Bill must include you as payer or participant.');
+      final myConv = AccountingEngine.resolveBase(myShare, currency, baseCurrency: baseCurrency, fxRate: fxRate);
       postings.addAll([
-        Posting(accountId: AccountingEngine.expenseAccountId(category), accountClass: AccountClass.expense, amountMinor: myShare, currency: currency),
+        Posting(
+          accountId: AccountingEngine.expenseAccountId(category, currency: myConv.currency),
+          accountClass: AccountClass.expense, amountMinor: myShare, currency: myConv.currency,
+          baseAmountMinor: myConv.baseAmountMinor, fxRate: myConv.fxRate,
+        ),
         Posting(
           accountId: AccountingEngine.personAccountId(paidByMemberId), accountClass: AccountClass.counterparty,
-          amountMinor: -myShare, currency: currency, counterpartyId: paidByMemberId,
+          amountMinor: -myShare, currency: myConv.currency, baseAmountMinor: -myConv.baseAmountMinor,
+          fxRate: myConv.fxRate, counterpartyId: paidByMemberId,
         ),
       ]);
     }
@@ -93,8 +116,7 @@ abstract final class SplitEngine {
     final transfers = <SettlementTransfer>[];
 
     // Match exact opposite pairs first so symmetric groups stay optimal.
-    final sortedDebtors = debtors.keys.toList()
-      ..sort((a, b) => _cmpAmtId(debtors[a]!, a, debtors[b]!, b));
+    final sortedDebtors = debtors.keys.toList()..sort((a, b) => _cmpAmtId(debtors[a]!, a, debtors[b]!, b));
     for (final debtor in sortedDebtors) {
       final owed = debtors[debtor];
       if (owed == null) continue;

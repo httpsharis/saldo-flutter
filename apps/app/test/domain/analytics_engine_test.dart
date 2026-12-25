@@ -59,15 +59,21 @@ void main() {
         original: voidedOriginal,
         occurredAt: DateTime.utc(2026, 12, 8, 12, 5),
       );
-      final directVoid = AccountingEngine.buildExpense(
-        id: 'e_direct_void',
+      final pairedVoidOriginal = AccountingEngine.buildExpense(
+        id: 'e_paired_void',
         amountMinor: 99000,
         currency: 'PKR',
         category: 'Food',
-        memo: 'Voided alone',
+        memo: 'Voided with reversal',
         occurredAt: DateTime.utc(2026, 12, 9, 12),
         walletId: 'cash',
-      ).copyWith(status: EntryStatus.voided);
+      );
+      final pairedReversal = AccountingEngine.buildReversal(
+        id: 'e_paired_rev',
+        original: pairedVoidOriginal,
+        occurredAt: DateTime.utc(2026, 12, 9, 12, 1),
+      );
+      final pairedVoid = pairedVoidOriginal.copyWith(status: EntryStatus.voided);
       final outsideCycle = AccountingEngine.buildExpense(
         id: 'e_prev',
         amountMinor: 40000,
@@ -79,7 +85,17 @@ void main() {
       );
 
       final rollup = AnalyticsEngine.computeMonthlyRollup(
-        [salary, groceries, transfer, settlement, voidedOriginal, reversal, directVoid, outsideCycle],
+        [
+          salary,
+          groceries,
+          transfer,
+          settlement,
+          voidedOriginal,
+          reversal,
+          pairedVoid,
+          pairedReversal,
+          outsideCycle,
+        ],
         cycleStart,
         cycleEnd,
       );
@@ -164,6 +180,7 @@ void main() {
 
       expect(summary.dailyExpenseMinor, [50000, 0, 150000, 0, 0, 0, 40000]);
       expect(summary.dailyExpenseMinor, hasLength(7));
+      expect(() => summary.dailyExpenseMinor[0] = 1, throwsUnsupportedError);
       expect(summary.expenseMinor, 240000);
       expect(summary.incomeMinor, 200000);
       expect(summary.byCategoryMinor, {
@@ -171,6 +188,46 @@ void main() {
         'Transport': 120000,
         'Groceries': 40000,
       });
+    });
+
+    test('aggregates_base_amount_minor_across_mixed_currencies', () {
+      final usdCoffee = AccountingEngine.buildExpense(
+        id: 'fx_usd',
+        amountMinor: 500, // $5.00 -> Rs 1,400.00
+        currency: 'USD',
+        baseCurrency: 'PKR',
+        fxRate: 280.0,
+        category: 'Food',
+        memo: 'USD coffee',
+        occurredAt: DateTime.utc(2026, 12, 22, 10),
+        walletId: 'usd_wallet',
+      );
+      final jpyLunch = AccountingEngine.buildExpense(
+        id: 'fx_jpy',
+        amountMinor: 1000, // ¥1,000 -> Rs 1,850.00
+        currency: 'JPY',
+        baseCurrency: 'PKR',
+        fxRate: 1.85,
+        category: 'Food',
+        memo: 'JPY lunch',
+        occurredAt: DateTime.utc(2026, 12, 22, 13),
+        walletId: 'jpy_wallet',
+      );
+
+      final rollup = AnalyticsEngine.computeMonthlyRollup(
+        [usdCoffee, jpyLunch],
+        DateTime.utc(2026, 12, 1),
+        DateTime.utc(2027, 1, 1),
+      );
+      expect(rollup.expenseMinor, 325000);
+      expect(rollup.byCategoryMinor, {'Food': 325000});
+
+      final weekly = AnalyticsEngine.computeWeeklySummary(
+        [usdCoffee, jpyLunch],
+        DateTime.utc(2026, 12, 21),
+      );
+      expect(weekly.dailyExpenseMinor[1], 325000);
+      expect(weekly.expenseMinor, 325000);
     });
   });
 }

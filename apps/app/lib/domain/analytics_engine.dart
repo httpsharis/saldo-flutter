@@ -77,7 +77,7 @@ abstract final class AnalyticsEngine {
       incomeMinor: incomeMinor,
       expenseMinor: expenseMinor,
       byCategoryMinor: byCategory,
-      dailyExpenseMinor: dailyExpense,
+      dailyExpenseMinor: List<int>.unmodifiable(dailyExpense),
     );
   }
 
