@@ -1,0 +1,230 @@
+---
+---
+
+<canvas
+  id="ledWaveCanvas"
+  aria-hidden="true"
+  class="absolute inset-0 w-full h-full rounded-3xl opacity-90 pointer-events-none"
+></canvas>
+
+<script>
+  import * as THREE from "three";
+  import gsap from "gsap";
+
+  function initDotWave() {
+    const canvas = document.getElementById("ledWaveCanvas") as HTMLCanvasElement | null;
+    if (!canvas) return;
+
+    const stage = canvas.parentElement;
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const pointer = { x: 0, y: 0, boost: 0 };
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (!stage) return;
+      const rect = stage.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return;
+      const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      const ny = -(((e.clientY - rect.top) / rect.height) * 2 - 1);
+      gsap.to(pointer, {
+        x: Math.max(-1.4, Math.min(1.4, nx)),
+        y: Math.max(-1.4, Math.min(1.4, ny)),
+        boost: 1,
+        duration: 0.6,
+        ease: "power2.out",
+        overwrite: "auto",
+      });
+    };
+
+    const heroSection = document.getElementById("architecture") || window;
+    heroSection.addEventListener("pointermove", onPointerMove as EventListener, { passive: true });
+
+    try {
+      const gl =
+        canvas.getContext("webgl2", { alpha: true, antialias: true }) ||
+        canvas.getContext("webgl", { alpha: true, antialias: true });
+      if (!gl) {
+        throw new Error("WebGL context unavailable");
+      }
+
+      const renderer = new THREE.WebGLRenderer({
+        canvas,
+        context: gl as WebGLRenderingContext,
+        alpha: true,
+        antialias: true,
+        powerPreference: "low-power",
+      });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+
+      const scene = new THREE.Scene();
+      const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
+      camera.position.z = 2;
+
+      const cols = 26;
+      const rows = 28;
+      const count = cols * rows;
+
+      const positions = new Float32Array(count * 3);
+      const gridCoords = new Float32Array(count * 2);
+      const actives = new Float32Array(count);
+
+      let idx = 0;
+      for (let i = 0; i < cols; i++) {
+        for (let j = 0; j < rows; j++) {
+          const u = (i / (cols - 1)) * 1.84 - 0.92;
+          const v = (j / (rows - 1)) * 1.84 - 0.92;
+          positions[idx * 3] = u;
+          positions[idx * 3 + 1] = v;
+          positions[idx * 3 + 2] = 0;
+          gridCoords[idx * 2] = i;
+          gridCoords[idx * 2 + 1] = j;
+          actives[idx] = 0;
+          idx++;
+        }
+      }
+
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+      const activeAttr = new THREE.BufferAttribute(actives, 1);
+      geometry.setAttribute("aActive", activeAttr);
+
+      const material = new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        uniforms: {
+          uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
+        },
+        vertexShader: `
+          attribute float aActive;
+          varying float vActive;
+          uniform float uPixelRatio;
+          void main() {
+            vActive = aActive;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            gl_PointSize = mix(4.2, 7.0, aActive) * uPixelRatio;
+          }
+        `,
+        fragmentShader: `
+          varying float vActive;
+          void main() {
+            float dist = length(gl_PointCoord - vec2(0.5));
+            if (dist > 0.5) discard;
+            float alphaMask = smoothstep(0.5, 0.34, dist);
+            vec3 stoneDot = vec3(0.078, 0.078, 0.078);
+            vec3 emeraldDot = vec3(0.133, 0.773, 0.369);
+            vec3 color = mix(stoneDot, emeraldDot, vActive);
+            float opacity = mix(0.14, 0.72, vActive) * alphaMask;
+            gl_FragColor = vec4(color, opacity);
+          }
+        `,
+      });
+
+      const points = new THREE.Points(geometry, material);
+      scene.add(points);
+
+      const resize = () => {
+        const rect = canvas.getBoundingClientRect();
+        const w = Math.max(1, Math.floor(rect.width));
+        const h = Math.max(1, Math.floor(rect.height));
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        renderer.setPixelRatio(dpr);
+        renderer.setSize(w, h, false);
+        material.uniforms.uPixelRatio.value = dpr;
+        const aspect = w / h;
+        camera.left = aspect >= 1 ? -aspect : -1;
+        camera.right = aspect >= 1 ? aspect : 1;
+        camera.top = aspect >= 1 ? 1 : 1 / aspect;
+        camera.bottom = aspect >= 1 ? -1 : -1 / aspect;
+        camera.updateProjectionMatrix();
+      };
+
+      resize();
+      window.addEventListener("resize", resize);
+
+      let t = 0;
+      const updateFrame = () => {
+        t += 0.024;
+        const posArr = geometry.attributes.position.array as Float32Array;
+        for (let k = 0; k < count; k++) {
+          const i = gridCoords[k * 2];
+          const j = gridCoords[k * 2 + 1];
+          const u = (i / (cols - 1)) * 1.84 - 0.92;
+          const v = (j / (rows - 1)) * 1.84 - 0.92;
+          const dx = u - pointer.x;
+          const dy = v - pointer.y;
+          const radial = Math.exp(-(dx * dx + dy * dy) * 3.2) * pointer.boost * 0.55;
+          const wave = Math.sin(i * 0.25 + t) * Math.cos(j * 0.25 + t * 0.8) + radial;
+          const active = wave > 0.36 ? Math.min(1, (wave - 0.36) * 2.1) : 0;
+          actives[k] = active;
+          posArr[k * 3] = u + active * 0.012 * Math.sin(t + j * 0.2);
+          posArr[k * 3 + 1] = v + active * 0.012 * Math.cos(t + i * 0.2);
+        }
+        geometry.attributes.position.needsUpdate = true;
+        activeAttr.needsUpdate = true;
+        renderer.render(scene, camera);
+      };
+
+      updateFrame();
+      if (!reducedMotion) {
+        gsap.ticker.add(updateFrame);
+      }
+    } catch {
+      initFallback2D(canvas, pointer, reducedMotion);
+    }
+  }
+
+  function initFallback2D(
+    canvas: HTMLCanvasElement,
+    pointer: { x: number; y: number; boost: number },
+    reducedMotion: boolean
+  ) {
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    let width = 1;
+    let height = 1;
+    const resize = () => {
+      const rect = canvas.getBoundingClientRect();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      width = canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+      height = canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+    };
+    resize();
+    window.addEventListener("resize", resize);
+
+    let t = 0;
+    const draw = () => {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      ctx.clearRect(0, 0, width, height);
+      const gap = 18 * dpr;
+      const cols = Math.floor(width / gap);
+      const rows = Math.floor(height / gap);
+
+      for (let i = 0; i < cols; i++) {
+        for (let j = 0; j < rows; j++) {
+          const x = i * gap + gap * 0.5;
+          const y = j * gap + gap * 0.5;
+          const nx = (x / width) * 2 - 1;
+          const ny = -((y / height) * 2 - 1);
+          const dx = nx - pointer.x;
+          const dy = ny - pointer.y;
+          const radial = Math.exp(-(dx * dx + dy * dy) * 3.0) * pointer.boost * 0.45;
+          const wave = Math.sin(i * 0.25 + t) * Math.cos(j * 0.25 + t * 0.8) + radial;
+          const isEmerald = wave > 0.4;
+          const radius = (isEmerald ? 2.3 : 1.45) * dpr;
+
+          ctx.beginPath();
+          ctx.arc(x, y, radius, 0, Math.PI * 2);
+          ctx.fillStyle = isEmerald ? "rgba(34, 197, 94, 0.58)" : "rgba(20, 20, 20, 0.14)";
+          ctx.fill();
+        }
+      }
+      t += 0.025;
+      if (!reducedMotion) {
+        requestAnimationFrame(draw);
+      }
+    };
+    draw();
+  }
+
+  initDotWave();
+</script>

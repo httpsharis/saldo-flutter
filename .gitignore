@@ -1,0 +1,36 @@
+# Environment & Secrets
+.env*
+!.env.example
+!.env.example.json
+google-services.json
+GoogleService-Info.plist
+apps/app/lib/firebase_options.dart
+.superpowers/
+
+# Large build artifacts in site public
+apps/site/public/downloads/*.apk
+
+# Flutter / Dart
+apps/app/.dart_tool/
+apps/app/.flutter-plugins
+apps/app/.flutter-plugins-dependencies
+apps/app/.packages
+apps/app/build/
+apps/app/.idea/
+*.iml
+*.keystore
+*.jks
+key.properties
+
+# Astro / Node
+apps/site/node_modules/
+apps/site/dist/
+apps/site/.astro/
+
+# Supabase local state
+supabase/.temp/
+supabase/.branches/
+
+# OS
+.DS_Store
+Thumbs.db

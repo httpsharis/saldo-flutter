@@ -1,0 +1,508 @@
+---
+const activeLeds = 11;
+const totalLeds = 16;
+
+const friendSplits = [
+  { name: "Zain", amount: "+Rs 3,400", percent: 65.4 },
+  { name: "Sara", amount: "+Rs 1,800", percent: 34.6 },
+];
+---
+
+<section
+  id="workbench"
+  class="max-w-[1440px] mx-auto px-5 sm:px-6 md:px-12 py-20 sm:py-24 overflow-x-clip"
+>
+  <!-- Section Header -->
+  <div class="flex flex-col md:flex-row md:items-end justify-between mb-12 sm:mb-14 gap-6">
+    <div>
+      <span class="font-mono text-xs tracking-widest text-muted-graph uppercase">
+        02 // HARDWARE WORKBENCH
+      </span>
+      <h2 class="font-headline text-4xl sm:text-5xl font-bold tracking-tight text-obsidian mt-2">
+        Precision instruments.{" "}
+        <span class="font-serif italic font-normal text-muted-graph">Zero guesswork.</span>
+      </h2>
+    </div>
+    <p class="font-mono text-xs text-muted-graph max-w-xs leading-relaxed">
+      Every module is encased in a double-bezel chassis for tactile visual separation and instant
+      scannability.
+    </p>
+  </div>
+
+  <!-- 7-col + 5-col Asymmetric Masonry -->
+  <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+    <!-- LEFT TALL DOUBLE-BEZEL DARK OBSIDIAN MODULE (7 cols) -->
+    <div
+      class="lg:col-span-7 p-2 rounded-[28px] bg-well border border-hairline shadow-lg flex min-w-0"
+    >
+      <div
+        class="w-full rounded-[20px] bg-obsidian text-paper p-5 sm:p-8 border border-white/15 flex flex-col justify-between min-w-0"
+      >
+        <div>
+          <div class="flex flex-wrap items-center justify-between gap-3 mb-6">
+            <div class="flex items-center gap-2.5">
+              <span class="w-2 h-2 rounded-full bg-emerald led-pulse"></span>
+              <span class="font-mono text-xs tracking-widest text-hairline">
+                DOUBLE-ENTRY JOURNAL DIFF
+              </span>
+            </div>
+            <span
+              id="journal-balance-pill"
+              class="px-2.5 py-1 rounded-full bg-obsidian-surface text-[11px] font-mono text-emerald border border-white/15"
+            >
+              BALANCED · Δ 0.00
+            </span>
+          </div>
+
+          <!-- Live Double-Entry Diff -->
+          <div
+            class="rounded-2xl bg-obsidian-surface/80 border border-white/15 p-4 font-mono text-xs sm:text-sm space-y-2.5 mb-8 min-w-0"
+          >
+            <div class="flex items-center justify-between gap-3 text-hairline min-w-0">
+              <span class="truncate min-w-0">DR Expenses:Groceries</span>
+              <span
+                id="journal-dr-amount"
+                class="text-emerald tabular-nums min-w-0 shrink-0 max-w-[65%] sm:max-w-[70%] overflow-x-auto whitespace-nowrap text-right"
+                >+Rs 690.00</span
+              >
+            </div>
+            <div class="flex items-center justify-between gap-3 text-hairline min-w-0">
+              <span class="truncate min-w-0">CR Assets:Checking</span>
+              <span
+                id="journal-cr-amount"
+                class="text-gold tabular-nums min-w-0 shrink-0 max-w-[65%] sm:max-w-[70%] overflow-x-auto whitespace-nowrap text-right"
+                >-Rs 690.00</span
+              >
+            </div>
+          </div>
+        </div>
+
+        <!-- Interactive Hardware Math Keypad -->
+        <div class="min-w-0">
+          <div class="flex items-center justify-between gap-3 mb-3 min-w-0">
+            <span class="font-mono text-[11px] text-muted-graph shrink-0"
+              >HARDWARE MATH KEYPAD</span
+            >
+            <span
+              id="calcExpression"
+              class="font-mono text-xs text-hairline tabular-nums text-right min-w-0 max-w-full flex-1 overflow-x-auto whitespace-nowrap"
+              >450 + 120 × 2</span
+            >
+          </div>
+
+          <div
+            class="rounded-2xl bg-obsidian-surface p-4 border border-white/15 mb-4 flex items-baseline justify-between gap-4 min-w-0"
+          >
+            <span class="font-mono text-xs text-muted-graph shrink-0">TOTAL</span>
+            <span
+              id="calcDisplay"
+              class="font-mono text-2xl sm:text-3xl font-semibold text-paper tabular-nums min-w-0 max-w-full flex-1 overflow-x-auto whitespace-nowrap text-right"
+              >Rs 690.00</span
+            >
+          </div>
+
+          <div class="grid grid-cols-4 gap-2.5 font-mono text-sm">
+            <button
+              type="button"
+              data-key="7"
+              class="calc-btn min-h-[46px] py-3 rounded-xl bg-obsidian-surface hover:bg-white/10 text-paper border border-white/15 active:scale-95 transition"
+              >7</button
+            >
+            <button
+              type="button"
+              data-key="8"
+              class="calc-btn min-h-[46px] py-3 rounded-xl bg-obsidian-surface hover:bg-white/10 text-paper border border-white/15 active:scale-95 transition"
+              >8</button
+            >
+            <button
+              type="button"
+              data-key="9"
+              class="calc-btn min-h-[46px] py-3 rounded-xl bg-obsidian-surface hover:bg-white/10 text-paper border border-white/15 active:scale-95 transition"
+              >9</button
+            >
+            <button
+              type="button"
+              data-key="+"
+              aria-label="Add"
+              class="calc-btn min-h-[46px] py-3 rounded-xl bg-white/10 hover:bg-white/15 text-emerald border border-white/15 active:scale-95 transition"
+              >+</button
+            >
+
+            <button
+              type="button"
+              data-key="4"
+              class="calc-btn min-h-[46px] py-3 rounded-xl bg-obsidian-surface hover:bg-white/10 text-paper border border-white/15 active:scale-95 transition"
+              >4</button
+            >
+            <button
+              type="button"
+              data-key="5"
+              class="calc-btn min-h-[46px] py-3 rounded-xl bg-obsidian-surface hover:bg-white/10 text-paper border border-white/15 active:scale-95 transition"
+              >5</button
+            >
+            <button
+              type="button"
+              data-key="6"
+              class="calc-btn min-h-[46px] py-3 rounded-xl bg-obsidian-surface hover:bg-white/10 text-paper border border-white/15 active:scale-95 transition"
+              >6</button
+            >
+            <button
+              type="button"
+              data-key="*"
+              aria-label="Multiply"
+              class="calc-btn min-h-[46px] py-3 rounded-xl bg-white/10 hover:bg-white/15 text-emerald border border-white/15 active:scale-95 transition"
+              >×</button
+            >
+
+            <button
+              type="button"
+              data-key="1"
+              class="calc-btn min-h-[46px] py-3 rounded-xl bg-obsidian-surface hover:bg-white/10 text-paper border border-white/15 active:scale-95 transition"
+              >1</button
+            >
+            <button
+              type="button"
+              data-key="2"
+              class="calc-btn min-h-[46px] py-3 rounded-xl bg-obsidian-surface hover:bg-white/10 text-paper border border-white/15 active:scale-95 transition"
+              >2</button
+            >
+            <button
+              type="button"
+              data-key="3"
+              class="calc-btn min-h-[46px] py-3 rounded-xl bg-obsidian-surface hover:bg-white/10 text-paper border border-white/15 active:scale-95 transition"
+              >3</button
+            >
+            <button
+              type="button"
+              data-key="C"
+              class="calc-btn min-h-[46px] py-3 rounded-xl bg-coral/20 hover:bg-coral/30 text-coral border border-coral/35 active:scale-95 transition font-semibold"
+              >CLR</button
+            >
+
+            <button
+              type="button"
+              data-key="0"
+              class="calc-btn col-span-2 min-h-[46px] py-3 rounded-xl bg-obsidian-surface hover:bg-white/10 text-paper border border-white/15 active:scale-95 transition"
+              >0</button
+            >
+            <button
+              type="button"
+              data-key="="
+              class="calc-btn col-span-2 min-h-[46px] py-3 rounded-xl bg-emerald text-obsidian font-semibold hover:brightness-105 active:scale-95 transition"
+              >COMMIT (=)</button
+            >
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- RIGHT STACK (5 cols) -->
+    <div class="lg:col-span-5 flex flex-col gap-6 min-w-0">
+      <!-- Right Top Double-Bezel Stone Module: Solo-First Obligations -->
+      <div class="p-2 rounded-[28px] bg-well border border-hairline shadow-lg">
+        <div class="rounded-[20px] bg-stone/80 p-6 border border-hairline/80">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <span class="font-mono text-xs tracking-wider text-gold-deep font-semibold">
+              SOLO-FIRST OBLIGATIONS
+            </span>
+            <span
+              class="px-2.5 py-0.5 rounded-full bg-gold-soft text-gold-deep font-mono text-[10px] font-medium"
+            >
+              NO APP REQUIRED
+            </span>
+          </div>
+
+          <div class="font-mono text-3xl font-bold text-gold-deep tabular-nums mb-4">
+            +Rs 5,200<span class="text-muted-graph text-xl">.00</span>
+          </div>
+
+          <!-- 16 Horizontal LED Dots (11 active Warm Gold + 5 matte well) -->
+          <div
+            id="obligations-led-row"
+            aria-hidden="true"
+            class="flex flex-row items-center justify-between gap-1.5 w-full mb-5"
+          >
+            {
+              Array.from({ length: totalLeds }, (_, idx) => (
+                <span
+                  class={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                    idx < activeLeds ? "bg-gold" : "bg-well"
+                  }`}
+                />
+              ))
+            }
+          </div>
+
+          <!-- Friend Split Bars & IOU Pills -->
+          <div class="space-y-2.5">
+            {
+              friendSplits.map((friend) => (
+                <div class="rounded-2xl bg-paper border border-hairline px-3.5 py-2.5">
+                  <div class="flex items-center justify-between text-xs font-mono text-obsidian mb-1.5">
+                    <span>
+                      {friend.name} · <span class="text-gold-deep font-semibold">{friend.amount}</span>
+                    </span>
+                    <span class="text-[10px] text-muted-graph tabular-nums">
+                      {Math.round(friend.percent)}%
+                    </span>
+                  </div>
+                  <div class="h-1.5 w-full rounded-full bg-well overflow-hidden">
+                    <div
+                      class="h-full rounded-full bg-gold"
+                      style={`width: ${friend.percent}%;`}
+                    />
+                  </div>
+                </div>
+              ))
+            }
+          </div>
+        </div>
+      </div>
+
+      <!-- Right Bottom Double-Bezel White Module: Optical Receipt Engine -->
+      <div
+        id="ai-engine"
+        class="p-2 rounded-[28px] bg-well border border-hairline shadow-lg flex-1 flex"
+      >
+        <div
+          class="w-full rounded-[20px] bg-paper p-6 border border-hairline/80 flex flex-col justify-between"
+        >
+          <div class="flex items-center justify-between mb-4">
+            <span class="font-mono text-xs tracking-wider text-obsidian font-semibold">
+              OPTICAL RECEIPT ENGINE
+            </span>
+            <!-- Inline SVG Scanner Icon -->
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              class="text-emerald"
+              aria-hidden="true"
+            >
+              <path d="M3 7V5a2 2 0 0 1 2-2h2"></path>
+              <path d="M17 3h2a2 2 0 0 1 2 2v2"></path>
+              <path d="M21 17v2a2 2 0 0 1-2 2h-2"></path>
+              <path d="M7 21H5a2 2 0 0 1-2-2v-2"></path>
+              <line x1="7" y1="12" x2="17" y2="12"></line>
+            </svg>
+          </div>
+
+          <!-- Dark Dot-Grid Scanner Reticle -->
+          <div class="relative rounded-2xl bg-obsidian p-5 overflow-hidden border border-white/15 mb-4">
+            <div class="flex items-center justify-between text-[10px] font-mono text-emerald mb-3">
+              <span>OCR // CONFIDENCE 99.4%</span>
+              <span>PARSED</span>
+            </div>
+            <div
+              class="h-14 border border-dashed border-emerald/55 rounded-xl flex items-center justify-center"
+            >
+              <span class="font-mono text-xs text-hairline tracking-widest">[ RETICLE LOCKED ]</span>
+            </div>
+          </div>
+
+          <!-- Parsed Confirmation Pill -->
+          <div
+            class="flex items-center justify-between px-4 py-2.5 rounded-full bg-track border border-hairline"
+          >
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="w-2 h-2 rounded-full bg-emerald shrink-0"></span>
+              <span class="font-body text-xs font-medium text-obsidian truncate">
+                Esajee Supermarket
+              </span>
+            </div>
+            <span class="font-mono text-xs font-semibold text-obsidian tabular-nums shrink-0">
+              Rs 8,940
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<script>
+  const exprEl = document.getElementById("calcExpression");
+  const dispEl = document.getElementById("calcDisplay");
+  const drEl = document.getElementById("journal-dr-amount");
+  const crEl = document.getElementById("journal-cr-amount");
+  const pillEl = document.getElementById("journal-balance-pill");
+
+  // Internal canonical expression uses '*' for multiplication, displayed as '×'
+  let currentExpr = "450 + 120 * 2";
+  let justCommitted = false;
+
+  function formatDisplayExpr(raw: string): string {
+    if (!raw.trim()) return "0";
+    return raw.replace(/\*/g, "×");
+  }
+
+  function formatMoney(value: number): string {
+    if (value >= 1e15) {
+      return `Rs ${value.toExponential(4)}`;
+    }
+    return (
+      "Rs " +
+      value.toLocaleString("en-US", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      })
+    );
+  }
+
+  function updateCalcDisplayText(text: string) {
+    if (!dispEl) return;
+    dispEl.textContent = text;
+    const isLong = text.length > 15;
+    dispEl.classList.toggle("text-lg", isLong);
+    dispEl.classList.toggle("sm:text-2xl", isLong);
+    dispEl.classList.toggle("text-2xl", !isLong);
+    dispEl.classList.toggle("sm:text-3xl", !isLong);
+  }
+
+  // Deterministic arithmetic evaluator (supports +, -, *, / with standard precedence; zero eval)
+  function evaluateArithmetic(raw: string): number | null {
+    const cleaned = raw
+      .replace(/×/g, "*")
+      .replace(/\s+/g, "")
+      .replace(/[+\-*/]+$/, "");
+
+    if (!cleaned) return 0;
+    if (!/^[0-9+\-*/.]+$/.test(cleaned)) return null;
+
+    const tokens: string[] = [];
+    let numBuffer = "";
+
+    for (let i = 0; i < cleaned.length; i++) {
+      const ch = cleaned[i];
+      if ((ch >= "0" && ch <= "9") || ch === ".") {
+        numBuffer += ch;
+      } else if (ch === "+" || ch === "-" || ch === "*" || ch === "/") {
+        if (numBuffer === "") {
+          // Ignore invalid consecutive operator
+          continue;
+        }
+        tokens.push(numBuffer);
+        tokens.push(ch);
+        numBuffer = "";
+      }
+    }
+    if (numBuffer !== "") {
+      tokens.push(numBuffer);
+    }
+    if (tokens.length === 0) return 0;
+
+    // First pass: * and /
+    const highPrec: (number | string)[] = [];
+    let i = 0;
+    const firstVal = Number(tokens[0]);
+    if (!Number.isFinite(firstVal)) return null;
+    highPrec.push(firstVal);
+    i = 1;
+
+    while (i < tokens.length) {
+      const op = tokens[i];
+      const rhs = Number(tokens[i + 1]);
+      if (!Number.isFinite(rhs)) break;
+
+      if (op === "*") {
+        const lhs = Number(highPrec.pop() ?? 0);
+        highPrec.push(lhs * rhs);
+      } else if (op === "/") {
+        if (rhs === 0) return null;
+        const lhs = Number(highPrec.pop() ?? 0);
+        highPrec.push(lhs / rhs);
+      } else {
+        highPrec.push(op, rhs);
+      }
+      i += 2;
+    }
+
+    // Second pass: + and -
+    let total = Number(highPrec[0] ?? 0);
+    for (let j = 1; j < highPrec.length; j += 2) {
+      const op = highPrec[j];
+      const rhs = Number(highPrec[j + 1] ?? 0);
+      if (op === "+") total += rhs;
+      if (op === "-") total -= rhs;
+    }
+
+    return Number.isFinite(total) ? Math.max(0, total) : null;
+  }
+
+  function renderExpr() {
+    if (exprEl) {
+      exprEl.textContent = formatDisplayExpr(currentExpr);
+    }
+  }
+
+  document.querySelectorAll(".calc-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const key = btn.getAttribute("data-key");
+      if (!key) return;
+
+      if (key === "C") {
+        currentExpr = "";
+        justCommitted = false;
+        if (exprEl) exprEl.textContent = "0";
+        updateCalcDisplayText("Rs 0.00");
+        return;
+      }
+
+      if (key === "=") {
+        const result = evaluateArithmetic(currentExpr);
+        if (result === null) {
+          updateCalcDisplayText("ERR");
+          return;
+        }
+        const formatted = formatMoney(result);
+        updateCalcDisplayText(formatted);
+        if (drEl) drEl.textContent = `+${formatted}`;
+        if (crEl) crEl.textContent = `-${formatted}`;
+        if (pillEl) pillEl.textContent = "BALANCED · Δ 0.00";
+
+        justCommitted = true;
+        window.dispatchEvent(
+          new CustomEvent("saldo:commit", {
+            detail: {
+              amount: result,
+              expression: formatDisplayExpr(currentExpr),
+            },
+          })
+        );
+        return;
+      }
+
+      const isOperator = key === "+" || key === "*";
+      if (isOperator) {
+        if (!currentExpr) {
+          currentExpr = "0";
+        }
+        justCommitted = false;
+        const trimmed = currentExpr.trimEnd();
+        if (trimmed.endsWith("+") || trimmed.endsWith("*")) {
+          currentExpr = trimmed.slice(0, -1).trimEnd() + ` ${key} `;
+        } else {
+          currentExpr = `${trimmed} ${key} `;
+        }
+      } else {
+        if (justCommitted || currentExpr === "0") {
+          currentExpr = key;
+          justCommitted = false;
+        } else {
+          currentExpr += key;
+        }
+      }
+
+      renderExpr();
+      const preview = evaluateArithmetic(currentExpr);
+      if (preview !== null) {
+        updateCalcDisplayText(formatMoney(preview));
+      }
+    });
+  });
+</script>

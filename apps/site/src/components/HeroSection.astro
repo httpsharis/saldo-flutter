@@ -1,0 +1,298 @@
+---
+import HeroDotWave from "./HeroDotWave.astro";
+
+const velocityColumns = [
+  { day: "M", mutedDots: 1, activeDots: 2, peak: false },
+  { day: "T", mutedDots: 1, activeDots: 3, peak: false },
+  { day: "W", mutedDots: 0, activeDots: 2, peak: false },
+  { day: "T", mutedDots: 0, activeDots: 6, peak: true },
+  { day: "F", mutedDots: 0, activeDots: 3, peak: false },
+  { day: "S", mutedDots: 0, activeDots: 4, peak: false },
+  { day: "S", mutedDots: 1, activeDots: 1, peak: false },
+];
+
+const dialTicks = Array.from({ length: 36 }, (_, idx) => {
+  const angle = (idx * 10 - 90) * (Math.PI / 180);
+  const x1 = 60 + Math.cos(angle) * 48;
+  const y1 = 60 + Math.sin(angle) * 48;
+  const x2 = 60 + Math.cos(angle) * 54;
+  const y2 = 60 + Math.sin(angle) * 54;
+  const isEmerald = idx < 28;
+  return { x1, y1, x2, y2, isEmerald };
+});
+---
+
+<section
+  id="architecture"
+  class="relative min-h-screen max-w-[1440px] mx-auto px-5 sm:px-6 md:px-12 pt-28 pb-16 sm:pb-20 flex flex-col justify-center overflow-x-clip"
+>
+  <div class="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-8 items-center">
+    <!-- Left Column (7 cols): Editorial Headline + Live Balance Pill + Primary CTA -->
+    <div class="lg:col-span-7 z-10 min-w-0">
+      <div
+        class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-well/80 border border-hairline mb-7 sm:mb-8"
+      >
+        <span class="w-1.5 h-1.5 rounded-full bg-emerald"></span>
+        <span class="text-[11px] font-mono tracking-wider text-muted-graph uppercase">
+          DOUBLE-ENTRY PERSONAL WORKSTATION
+        </span>
+      </div>
+
+      <h1
+        class="font-headline font-bold tracking-[-0.04em] leading-[0.94] text-[44px] sm:text-7xl xl:text-[104px] text-obsidian"
+      >
+        <span class="inline-flex flex-wrap items-center gap-x-3 sm:gap-x-4 gap-y-2.5">
+          <span>Every rupee,</span>
+          <!-- Live Inline Obsidian Balance Pill -->
+          <span
+            id="hero-balance-pill"
+            class="inline-flex items-center gap-2.5 px-3.5 sm:px-4 py-1.5 sm:py-2 rounded-2xl bg-obsidian text-paper font-mono text-base sm:text-2xl xl:text-3xl font-medium tracking-tight align-middle shadow-lg border border-white/15 max-w-full"
+          >
+            <span class="w-2 h-2 rounded-full bg-emerald led-pulse shrink-0"></span>
+            <span class="tabular-nums">
+              Rs <span id="hero-balance-whole">148,250</span><span
+                id="hero-balance-dec"
+                class="text-muted-graph">.00</span
+              >
+            </span>
+          </span>
+        </span>
+        <span
+          class="block font-serif italic font-normal text-muted-graph text-[56px] sm:text-8xl xl:text-[116px] leading-[0.95] mt-2"
+        >
+          accounted.
+        </span>
+      </h1>
+
+      <p class="mt-7 sm:mt-8 max-w-xl text-base sm:text-lg text-muted-graph leading-relaxed font-body">
+        A tactile, Teenage-Engineering-inspired double-entry ledger engineered for local-first
+        speed, zero-bloat clarity, and cryptographic balance integrity.
+      </p>
+
+      <!-- Button-in-Button Primary CTA + Sparse Mono Metadata -->
+      <div class="mt-9 sm:mt-10 flex flex-col sm:flex-row sm:items-center gap-4 sm:gap-5">
+        <button
+          type="button"
+          data-open-release="android"
+          class="group inline-flex items-center justify-between gap-4 sm:gap-5 pl-6 pr-2 py-2 min-h-[48px] rounded-full bg-obsidian text-paper shadow-xl hover:shadow-2xl transition-all duration-200 active:scale-95 border border-white/15 w-fit max-w-full"
+        >
+          <span class="font-headline font-medium text-sm sm:text-base tracking-tight">
+            Download v2.0 (18 MB APK)
+          </span>
+          <span
+            class="w-10 h-10 rounded-full bg-emerald text-obsidian flex items-center justify-center shadow-md group-hover:scale-105 transition-transform shrink-0"
+          >
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.3"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <line x1="7" y1="17" x2="17" y2="7"></line>
+              <polyline points="7 7 17 7 17 17"></polyline>
+            </svg>
+          </span>
+        </button>
+        <div class="text-xs font-mono text-muted-graph tracking-wide">
+          Zero trackers · Balanced Postgres RPC
+        </div>
+      </div>
+    </div>
+
+    <!-- Right Column (5 cols): Sculptural 3D Z-Axis Hardware Stack + Interactive Dot-Wave -->
+    <div
+      class="lg:col-span-5 relative stage-3d min-h-[440px] sm:min-h-[560px] flex items-center justify-center py-6 sm:py-0"
+    >
+      <HeroDotWave />
+
+      <div class="relative w-full max-w-md z-10 px-1 sm:px-0 pt-12 pr-3 sm:pt-14 sm:pr-6">
+        <!-- Layer 1: Machined Double-Bezel Obsidian Hardware Vault Card -->
+        <div
+          id="vault-card-shell"
+          class="transform -rotate-2 sm:-rotate-3 transition-transform duration-500 hover:rotate-0 p-1.5 rounded-3xl bg-well/95 border border-hairline shadow-2xl"
+        >
+          <div class="rounded-[20px] bg-obsidian text-paper p-5 sm:p-6 border border-white/15">
+            <div class="flex items-center justify-between gap-2 mb-6 pr-[68px] sm:pr-[74px]">
+              <div id="vault-label" class="flex items-center gap-2 shrink-0">
+                <span class="w-2.5 h-2.5 rounded-full bg-emerald"></span>
+                <span class="font-mono text-[10px] sm:text-[11px] tracking-widest text-muted-graph">
+                  VAULT // 01
+                </span>
+              </div>
+              <span
+                id="vault-currency-badge"
+                class="px-2 sm:px-2.5 py-0.5 rounded-full bg-obsidian-surface text-[10px] font-mono text-hairline border border-white/15 shrink-0 whitespace-nowrap"
+              >
+                PKR · LEDGER
+              </span>
+            </div>
+
+            <div
+              id="vault-balance"
+              class="font-mono text-3xl sm:text-4xl font-semibold tracking-tight tabular-nums"
+            >
+              Rs <span id="vault-balance-whole">148,250</span><span
+                id="vault-balance-dec"
+                class="text-muted-graph">.00</span
+              >
+            </div>
+
+            <div class="mt-4 flex items-center justify-between text-xs font-mono">
+              <span
+                class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald/15 text-emerald"
+              >
+                <span>+12.4%</span>
+                <span>FLOW</span>
+              </span>
+
+              <!-- Dual-Circle Geometric Emblem -->
+              <div class="flex items-center -space-x-2" aria-hidden="true">
+                <span class="w-5 h-5 rounded-full bg-emerald/85 border border-obsidian"></span>
+                <span class="w-5 h-5 rounded-full bg-gold/85 border border-obsidian"></span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Layer 2: Circular 36-Tick Radial Sync Dial (Top-Right Shoulder, Zero Text Occlusion) -->
+        <div
+          id="sync-dial"
+          class="absolute top-0 right-0 w-24 h-24 sm:w-28 sm:h-28 rounded-full bg-paper/95 backdrop-blur-md border border-hairline shadow-xl flex items-center justify-center p-2 z-20 overflow-hidden"
+        >
+          <svg
+            viewBox="0 0 120 120"
+            class="absolute inset-0 w-full h-full pointer-events-none rotate-12"
+            aria-hidden="true"
+          >
+            {
+              dialTicks.map((tick) => (
+                <line
+                  x1={tick.x1.toFixed(2)}
+                  y1={tick.y1.toFixed(2)}
+                  x2={tick.x2.toFixed(2)}
+                  y2={tick.y2.toFixed(2)}
+                  stroke={tick.isEmerald ? "#141414" : "#DFDDD6"}
+                  stroke-width={tick.isEmerald ? "1.6" : "1.2"}
+                  stroke-linecap="round"
+                />
+              ))
+            }
+          </svg>
+          <div class="relative flex flex-col items-center justify-center text-center rotate-6">
+            <span class="font-mono text-[8px] sm:text-[9px] tracking-widest text-muted-graph">
+              SYNC
+            </span>
+            <span class="font-mono text-sm sm:text-base font-bold text-obsidian tabular-nums">
+              99.8%
+            </span>
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald mt-0.5 led-pulse"></span>
+          </div>
+        </div>
+
+        <!-- Layer 3: 7-Day Dot-Matrix Velocity Widget (+2deg tilt) -->
+        <div
+          class="mt-5 ml-2 sm:ml-8 transform rotate-1 sm:rotate-2 transition-transform duration-500 hover:rotate-0 p-1.5 rounded-3xl bg-well border border-hairline shadow-2xl relative"
+        >
+          <div class="rounded-[20px] bg-paper p-4 sm:p-5 border border-hairline/70">
+            <div class="flex items-center justify-between mb-4">
+              <span class="font-mono text-[11px] tracking-wider text-muted-graph">
+                7-DAY VELOCITY
+              </span>
+              <span
+                class="px-3 py-1 rounded-full bg-obsidian text-paper font-mono text-[11px] font-medium shadow-md tabular-nums"
+              >
+                Thu Rs 4,250
+              </span>
+            </div>
+
+            <!-- 7-Day Perforated LED Dot-Matrix Bars -->
+            <div class="grid grid-cols-7 gap-2 items-end h-28 pt-2">
+              {
+                velocityColumns.map((col) => (
+                  <div class="flex flex-col items-center gap-1">
+                    <div class="flex flex-col gap-1">
+                      {Array.from({ length: col.mutedDots }).map(() => (
+                        <span class="w-2 h-2 rounded-full bg-well" />
+                      ))}
+                      {Array.from({ length: col.activeDots }).map(() => (
+                        <span
+                          class={`w-2 h-2 rounded-full ${col.peak ? "bg-emerald" : "bg-obsidian"}`}
+                        />
+                      ))}
+                    </div>
+                    <span
+                      class={`text-[9px] font-mono mt-1 ${
+                        col.peak ? "font-bold text-emerald" : "text-muted-graph"
+                      }`}
+                    >
+                      {col.day}
+                    </span>
+                  </div>
+                ))
+              }
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<script>
+  import gsap from "gsap";
+
+  const BASE_BALANCE = 148250.0;
+  let committedTotal = 0;
+
+  const heroWhole = document.getElementById("hero-balance-whole");
+  const heroDec = document.getElementById("hero-balance-dec");
+  const vaultWhole = document.getElementById("vault-balance-whole");
+  const vaultDec = document.getElementById("vault-balance-dec");
+  const heroPill = document.getElementById("hero-balance-pill");
+  const vaultCard = document.getElementById("vault-card-shell");
+
+  function formatSplitCurrency(value: number): { whole: string; dec: string } {
+    const fixed = Math.max(0, value).toFixed(2);
+    const [intPart, decPart] = fixed.split(".");
+    const formattedInt = Number(intPart).toLocaleString("en-US");
+    return { whole: formattedInt, dec: `.${decPart}` };
+  }
+
+  window.addEventListener("saldo:commit", (event: Event) => {
+    const customEvent = event as CustomEvent<{ amount?: number }>;
+    const amount = Number(customEvent.detail?.amount ?? 0);
+    if (!Number.isFinite(amount) || amount <= 0) return;
+
+    committedTotal = Math.min(BASE_BALANCE, committedTotal + amount);
+    const nextBalance = Math.max(0, BASE_BALANCE - committedTotal);
+    const { whole, dec } = formatSplitCurrency(nextBalance);
+
+    if (heroWhole) heroWhole.textContent = whole;
+    if (heroDec) heroDec.textContent = dec;
+    if (vaultWhole) vaultWhole.textContent = whole;
+    if (vaultDec) vaultDec.textContent = dec;
+
+    const prefersReduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!prefersReduced) {
+      if (heroPill) {
+        gsap.fromTo(
+          heroPill,
+          { scale: 1.03 },
+          { scale: 1, duration: 0.35, ease: "back.out(2)" }
+        );
+      }
+      if (vaultCard) {
+        gsap.fromTo(
+          vaultCard,
+          { y: -4 },
+          { y: 0, duration: 0.4, ease: "power2.out" }
+        );
+      }
+    }
+  });
+</script>

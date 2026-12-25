@@ -1,0 +1,10 @@
+{
+  "app": "Saldo",
+  "package": "com.harry.saldo",
+  "version": "1.0.0",
+  "buildNumber": 1,
+  "platform": "android-arm64-v8a",
+  "apkUrl": "/downloads/saldo-arm64-v8a-release.apk",
+  "sha256": "0cd7313d223b42a7e387a7c4c8e4362263bb879517d62cf2539984e11115cb63",
+  "publishedAt": "2026-12-05"
+}

@@ -1,0 +1,104 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@font-face {
+  font-family: "Geist";
+  src: url("../../node_modules/geist/dist/fonts/geist-sans/Geist-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --saldo-stone: #f3f2ee;
+  --saldo-paper: #ffffff;
+  --saldo-well: #e8e6e0;
+  --saldo-track: #eceae3;
+  --saldo-hairline: #dfddd6;
+  --saldo-obsidian: #141414;
+  --saldo-obsidian-surface: #1e1e20;
+  --saldo-muted: #6e6d68;
+  --saldo-whisper: #9a9892;
+  --saldo-emerald: #22c55e;
+  --saldo-gold: #c9a24b;
+  --saldo-coral: #f04438;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    background-color: var(--saldo-stone);
+    color: var(--saldo-obsidian);
+  }
+
+  body {
+    @apply bg-stone text-obsidian font-body antialiased selection:bg-emerald selection:text-obsidian;
+    overflow-x: hidden;
+  }
+}
+
+/* Subtle analog paper dot/film grain */
+.paper-grain {
+  background-image: radial-gradient(rgba(20, 20, 20, 0.04) 1px, transparent 0);
+  background-size: 16px 16px;
+}
+
+/* Hardware 3D Z-axis perspective stage */
+.stage-3d {
+  perspective: 1400px;
+}
+
+/* Strict tabular alignment for financial figures */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Continuous kinetic marquee */
+@keyframes marqueeScroll {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.animate-marquee {
+  display: flex;
+  width: max-content;
+  animation: marqueeScroll 28s linear infinite;
+}
+
+.animate-marquee:hover {
+  animation-play-state: paused;
+}
+
+/* Subtle LED pulse for live status indicators */
+@keyframes ledPulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.55;
+    transform: scale(0.88);
+  }
+}
+
+.led-pulse {
+  animation: ledPulse 2.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .animate-marquee {
+    animation: none;
+  }
+  .led-pulse {
+    animation: none;
+  }
+}

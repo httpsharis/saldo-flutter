@@ -1,0 +1,26 @@
+---
+const items = [
+  "IMMUTABLE JOURNAL",
+  "SOLO CASUAL SPLITS",
+  "18 MB NATIVE APK",
+  "RLS POSTGRES",
+];
+---
+
+<div
+  class="w-full border-y border-hairline bg-track/70 py-5 overflow-hidden select-none"
+  aria-label="Core architecture highlights"
+>
+  <div
+    class="animate-marquee flex items-center gap-10 sm:gap-12 font-mono text-xs sm:text-base tracking-[0.14em] text-muted-graph font-medium"
+  >
+    {
+      [...items, ...items].map((label) => (
+        <div class="flex items-center gap-10 sm:gap-12 shrink-0">
+          <span>{label}</span>
+          <span class="text-emerald" aria-hidden="true">—</span>
+        </div>
+      ))
+    }
+  </div>
+</div>

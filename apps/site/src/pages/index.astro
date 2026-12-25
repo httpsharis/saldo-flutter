@@ -1,0 +1,21 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import FloatingNav from "../components/FloatingNav.astro";
+import HeroSection from "../components/HeroSection.astro";
+import KineticMarquee from "../components/KineticMarquee.astro";
+import WorkbenchSection from "../components/WorkbenchSection.astro";
+import DownloadChamber from "../components/DownloadChamber.astro";
+---
+
+<BaseLayout
+  title="Saldo° — Tactile Hardware Double-Entry Ledger"
+  description="A tactile, Teenage-Engineering-inspired double-entry ledger engineered for local-first speed, zero-bloat clarity, and cryptographic balance integrity."
+>
+  <FloatingNav />
+  <main>
+    <HeroSection />
+    <KineticMarquee />
+    <WorkbenchSection />
+    <DownloadChamber />
+  </main>
+</BaseLayout>
