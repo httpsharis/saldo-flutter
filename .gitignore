@@ -5,6 +5,9 @@
 google-services.json
 GoogleService-Info.plist
 apps/app/lib/firebase_options.dart
+.firebase/
+firebase-debug*.log
+firestore-debug*.log
 .superpowers/
 
 # Large build artifacts in site public
