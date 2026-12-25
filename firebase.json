@@ -10,6 +10,8 @@
         "oAuthBrandDisplayName": "Saldo",
         "authorizedRedirectUris": [
           "https://saldo-finance-iota.vercel.app",
+          "https://saldo-finance-iota.vercel.app/app/",
+          "https://saldo-finance-iota.vercel.app/auth/callback/",
           "https://saldo-32bad.firebaseapp.com/__/auth/handler"
         ]
       }

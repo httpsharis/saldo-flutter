@@ -9,10 +9,19 @@
       ]
     },
     {
-      "collectionGroup": "entries",
+      "collectionGroup": "shared_tabs",
       "queryScope": "COLLECTION",
       "fields": [
-        { "fieldPath": "occurredAt", "order": "DESCENDING" }
+        { "fieldPath": "memberUids", "arrayConfig": "CONTAINS" },
+        { "fieldPath": "updatedAt", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "shared_groups",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "memberUids", "arrayConfig": "CONTAINS" },
+        { "fieldPath": "updatedAt", "order": "DESCENDING" }
       ]
     }
   ],
