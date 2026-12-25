@@ -375,6 +375,8 @@ abstract class BackendGateway {
   Future<AuthSession> signInWithGoogle();
   Future<void> sendEmailSignInLink(String email);
   Future<AuthSession?> refreshSession();
+  /// Restores a previously persisted session into stateless gateways (e.g. REST).
+  void restoreSession(AuthSession session) {}
   Future<void> signOut();
 
   Future<PersonalSnapshot> fetchPersonalSnapshot(String uid);

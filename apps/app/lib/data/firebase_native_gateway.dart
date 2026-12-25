@@ -84,9 +84,16 @@ class _DefaultFirebaseAuthClient implements NativeAuthClient {
   final _changes = StreamController<AuthSession?>.broadcast();
   StreamSubscription<User?>? _sub;
   AuthSession? _cached;
+  int _sessionGen = 0;
 
-  Future<AuthSession> _toSession(User user, {bool forceRefresh = false}) async {
+  Future<AuthSession?> _toSession(
+    User user, {
+    bool forceRefresh = false,
+    int? expectedGen,
+  }) async {
+    final gen = expectedGen ?? _sessionGen;
     final tokenResult = await user.getIdTokenResult(forceRefresh);
+    if (gen != _sessionGen || _auth.currentUser?.uid != user.uid) return null;
     final email = user.email ?? '';
     final session = AuthSession(
       uid: user.uid,
@@ -104,8 +111,10 @@ class _DefaultFirebaseAuthClient implements NativeAuthClient {
   }
 
   Future<void> _emitSession(User user) async {
+    final gen = _sessionGen;
     try {
-      _changes.add(await _toSession(user));
+      final session = await _toSession(user, expectedGen: gen);
+      if (session != null && !_changes.isClosed) _changes.add(session);
     } catch (_) {
       // Keep last known session on transient token lookup error.
     }
@@ -119,6 +128,7 @@ class _DefaultFirebaseAuthClient implements NativeAuthClient {
 
   @override
   Future<AuthSession> signInWithEmail(String email, String password) async {
+    final gen = ++_sessionGen;
     try {
       final cred = await _auth.signInWithEmailAndPassword(
         email: email.trim(),
@@ -126,7 +136,11 @@ class _DefaultFirebaseAuthClient implements NativeAuthClient {
       );
       final user = cred.user;
       if (user == null) throw const BackendException('Could not sign you in.');
-      return await _toSession(user);
+      final session = await _toSession(user, expectedGen: gen);
+      if (session == null) {
+        throw const BackendException('Sign-in was cancelled.', isAuthError: true);
+      }
+      return session;
     } on FirebaseAuthException catch (e) {
       throw BackendException(
         friendlyBackendError(e.code, e.message),
@@ -142,6 +156,7 @@ class _DefaultFirebaseAuthClient implements NativeAuthClient {
     required String password,
     String? displayName,
   }) async {
+    final gen = ++_sessionGen;
     try {
       final cred = await _auth.createUserWithEmailAndPassword(
         email: email.trim(),
@@ -153,7 +168,15 @@ class _DefaultFirebaseAuthClient implements NativeAuthClient {
         await user.updateDisplayName(displayName.trim());
         await user.reload();
       }
-      return await _toSession(_auth.currentUser ?? user, forceRefresh: true);
+      final session = await _toSession(
+        _auth.currentUser ?? user,
+        forceRefresh: true,
+        expectedGen: gen,
+      );
+      if (session == null) {
+        throw const BackendException('Sign-up was cancelled.', isAuthError: true);
+      }
+      return session;
     } on FirebaseAuthException catch (e) {
       throw BackendException(
         friendlyBackendError(e.code, e.message),
@@ -165,11 +188,16 @@ class _DefaultFirebaseAuthClient implements NativeAuthClient {
 
   @override
   Future<AuthSession> signInWithGooglePopup() async {
+    final gen = ++_sessionGen;
     try {
       final cred = await _auth.signInWithPopup(GoogleAuthProvider());
       final user = cred.user;
       if (user == null) throw const BackendException('Google sign-in did not finish.');
-      return await _toSession(user);
+      final session = await _toSession(user, expectedGen: gen);
+      if (session == null) {
+        throw const BackendException('Google sign-in was cancelled.', isAuthError: true);
+      }
+      return session;
     } on FirebaseAuthException catch (e) {
       throw BackendException(
         friendlyBackendError(e.code, e.message),
@@ -181,13 +209,18 @@ class _DefaultFirebaseAuthClient implements NativeAuthClient {
 
   @override
   Future<AuthSession> signInWithGoogleIdToken(String idToken) async {
+    final gen = ++_sessionGen;
     try {
       final cred = await _auth.signInWithCredential(
         GoogleAuthProvider.credential(idToken: idToken),
       );
       final user = cred.user;
       if (user == null) throw const BackendException('Google sign-in did not finish.');
-      return await _toSession(user);
+      final session = await _toSession(user, expectedGen: gen);
+      if (session == null) {
+        throw const BackendException('Google sign-in was cancelled.', isAuthError: true);
+      }
+      return session;
     } on FirebaseAuthException catch (e) {
       throw BackendException(
         friendlyBackendError(e.code, e.message),
@@ -220,13 +253,15 @@ class _DefaultFirebaseAuthClient implements NativeAuthClient {
   Future<AuthSession?> refreshSession() async {
     final user = _auth.currentUser;
     if (user == null) return null;
-    return _toSession(user, forceRefresh: true);
+    final gen = _sessionGen;
+    return _toSession(user, forceRefresh: true, expectedGen: gen);
   }
 
   @override
   Future<void> signOut() async {
-    await _auth.signOut();
+    _sessionGen += 1;
     _cached = null;
+    await _auth.signOut();
   }
 
   @override
@@ -317,11 +352,17 @@ class FirebaseNativeGateway implements BackendGateway {
   Future<AuthSession?> refreshSession() => _auth.refreshSession();
 
   @override
+  void restoreSession(AuthSession session) {}
+
+  @override
   Future<void> signOut() async {
-    if (!isWeb) {
-      await _google.signOut();
+    try {
+      if (!isWeb) {
+        await _google.signOut();
+      }
+    } finally {
+      await _auth.signOut();
     }
-    await _auth.signOut();
   }
 
   DocumentReference<Map<String, Object?>> _userDoc(String uid) =>
@@ -387,48 +428,51 @@ class FirebaseNativeGateway implements BackendGateway {
     AccountingEngine.assertBalanced(entry.postings);
     try {
       final root = _userDoc(uid);
-      final batch = _db.batch();
-      batch.set(root.collection('journal').doc(entry.id), entry.toJson());
-      if (voidEntryId != null && voidEntryId.isNotEmpty) {
-        batch.update(root.collection('journal').doc(voidEntryId), const {'status': 'voided'});
-      }
-      for (final d in accountDeltasMinor.entries) {
-        if (d.value == 0) continue;
-        batch.set(
-          root.collection('accounts').doc(d.key),
-          {'balanceMinor': FieldValue.increment(d.value)},
-          SetOptions(merge: true),
-        );
-      }
-      for (final d in counterpartyDeltasMinor.entries) {
-        if (d.value == 0) continue;
-        batch.set(
-          root.collection('contacts').doc(d.key),
-          {'balanceMinor': FieldValue.increment(d.value)},
-          SetOptions(merge: true),
-        );
-      }
-      if (rollupDelta != null) {
-        final rollupRef = root.collection('rollups').doc(rollupDelta.monthKey);
-        batch.set(
-          rollupRef,
-          {
-            'monthKey': rollupDelta.monthKey,
-            'incomeMinor': FieldValue.increment(rollupDelta.incomeMinor),
-            'expenseMinor': FieldValue.increment(rollupDelta.expenseMinor),
-            'entryCount': FieldValue.increment(rollupDelta.entryCount),
-          },
-          SetOptions(merge: true),
-        );
-        for (final cat in rollupDelta.byCategoryMinor.entries) {
-          if (cat.value == 0) continue;
-          batch.update(
-            rollupRef,
-            {FieldPath(['byCategoryMinor', cat.key]): FieldValue.increment(cat.value)},
+      final journalRef = root.collection('journal').doc(entry.id);
+      await _db.runTransaction((tx) async {
+        // Idempotent retry: skip all increments when this entry is already committed.
+        final existing = await tx.get(journalRef);
+        if (existing.exists) return;
+
+        tx.set(journalRef, entry.toJson());
+        if (voidEntryId != null && voidEntryId.isNotEmpty) {
+          tx.update(root.collection('journal').doc(voidEntryId), const {'status': 'voided'});
+        }
+        for (final d in accountDeltasMinor.entries) {
+          if (d.value == 0) continue;
+          tx.set(
+            root.collection('accounts').doc(d.key),
+            {'balanceMinor': FieldValue.increment(d.value)},
+            SetOptions(merge: true),
           );
         }
-      }
-      await batch.commit();
+        for (final d in counterpartyDeltasMinor.entries) {
+          if (d.value == 0) continue;
+          tx.set(
+            root.collection('contacts').doc(d.key),
+            {'balanceMinor': FieldValue.increment(d.value)},
+            SetOptions(merge: true),
+          );
+        }
+        if (rollupDelta != null) {
+          final rollupRef = root.collection('rollups').doc(rollupDelta.monthKey);
+          final catIncrements = {
+            for (final c in rollupDelta.byCategoryMinor.entries)
+              if (c.value != 0) c.key: FieldValue.increment(c.value),
+          };
+          tx.set(
+            rollupRef,
+            {
+              'monthKey': rollupDelta.monthKey,
+              'incomeMinor': FieldValue.increment(rollupDelta.incomeMinor),
+              'expenseMinor': FieldValue.increment(rollupDelta.expenseMinor),
+              'entryCount': FieldValue.increment(rollupDelta.entryCount),
+              if (catIncrements.isNotEmpty) 'byCategoryMinor': catIncrements,
+            },
+            SetOptions(merge: true),
+          );
+        }
+      });
     } on FirebaseException catch (e) {
       throw BackendException(
         friendlyBackendError(e.code, e.message),

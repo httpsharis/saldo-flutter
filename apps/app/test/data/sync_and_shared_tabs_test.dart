@@ -71,6 +71,11 @@ class _InMemorySharedGateway implements BackendGateway {
   Future<AuthSession?> refreshSession() async => session;
 
   @override
+  void restoreSession(AuthSession session) {
+    this.session = session;
+  }
+
+  @override
   Future<void> signOut() async {
     session = null;
     _authController.add(null);
@@ -419,8 +424,31 @@ void main() {
 
       if (path.endsWith('/documents:commit') && request.method == 'POST') {
         final body = jsonDecode(request.body) as Map<String, dynamic>;
-        final writes = body['writes'] as List<dynamic>;
+        final writes = (body['writes'] as List<dynamic>).cast<Map<String, dynamic>>();
         expect(writes.length, 2);
+
+        final targetWrite = writes[0];
+        final targetUpdate = targetWrite['update'] as Map<String, dynamic>;
+        expect(targetUpdate['name'], endsWith('/shared_tabs/tab-99'));
+        final transforms = (targetWrite['updateTransforms'] as List).cast<Map<String, dynamic>>();
+        expect(
+          transforms.single['appendMissingElements']['values'],
+          [{'stringValue': 'uid-joiner'}],
+        );
+        final targetFields = targetUpdate['fields'] as Map<String, dynamic>;
+        expect(targetFields['lastInviteCode'], {'stringValue': 'INV-TAB-1'});
+        expect(
+          targetFields['memberNames']['mapValue']['fields']['uid-joiner'],
+          {'stringValue': 'Sara'},
+        );
+
+        final inviteWrite = writes[1];
+        final inviteUpdate = inviteWrite['update'] as Map<String, dynamic>;
+        expect(inviteUpdate['name'], endsWith('/invites/INV-TAB-1'));
+        expect(
+          (inviteUpdate['fields'] as Map<String, dynamic>)['claimedByUid'],
+          {'stringValue': 'uid-joiner'},
+        );
         committed = true;
         return http.Response(jsonEncode({'writeResults': [{}, {}]}), 200);
       }
@@ -607,5 +635,60 @@ void main() {
     expect(lines[1], contains('"Tea, ""Masala"""'));
     expect(lines[1], contains('125075,PKR'));
     expect(lines[1], contains('w-1'));
+  });
+
+  test('concurrent_queue_enqueue_during_flush_is_not_dropped', () async {
+    final store = LocalStore(prefs: LocalPrefs());
+    final first = PendingMutation(
+      id: 'm-1',
+      kind: 'upsertBudget',
+      payload: const {'id': 'b1'},
+      createdAt: DateTime.utc(2026, 12, 26),
+    );
+    final second = PendingMutation(
+      id: 'm-2',
+      kind: 'upsertBudget',
+      payload: const {'id': 'b2'},
+      createdAt: DateTime.utc(2026, 12, 26, 1),
+    );
+    final third = PendingMutation(
+      id: 'm-3',
+      kind: 'upsertBudget',
+      payload: const {'id': 'b3'},
+      createdAt: DateTime.utc(2026, 12, 26, 2),
+    );
+
+    await store.enqueue('u1', first);
+    await Future.wait([
+      store.enqueue('u1', second),
+      store.enqueue('u1', third),
+      store.acknowledgeMutations('u1', const {'m-1'}),
+    ]);
+    final remaining = await store.loadQueue('u1');
+    expect(remaining.map((m) => m.id).toSet(), {'m-2', 'm-3'});
+  });
+
+  test('legacy_v2_non_ascii_contacts_get_distinct_ids', () {
+    final snap = LocalStore.migrateLegacyV2Snapshot({
+      'currencySymbol': 'Rs',
+      'accounts': const [],
+      'entries': const [],
+      'obligations': const [
+        {'person': 'علی', 'amount': 500, 'paidAmount': 0, 'direction': 'theyOwe', 'settled': false},
+        {'person': 'احمد', 'amount': 800, 'paidAmount': 0, 'direction': 'youOwe', 'settled': false},
+      ],
+    });
+    expect(snap, isNotNull);
+    expect(snap!.counterparties.length, 2);
+    final ids = snap.counterparties.map((c) => c.id).toSet();
+    expect(ids.length, 2);
+    expect(
+      snap.counterparties.firstWhere((c) => c.name == 'علی').balanceMinor,
+      50000,
+    );
+    expect(
+      snap.counterparties.firstWhere((c) => c.name == 'احمد').balanceMinor,
+      -80000,
+    );
   });
 }

@@ -62,6 +62,7 @@ Future<bool> initializeFirebaseSafely() async {
         appId: AppConfig.firebaseAppId,
         messagingSenderId: '0',
         projectId: AppConfig.firebaseProjectId,
+        authDomain: '${AppConfig.firebaseProjectId}.firebaseapp.com',
       ),
     );
     return true;

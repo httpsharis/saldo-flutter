@@ -57,7 +57,9 @@ class _SaldoAppState extends State<SaldoApp> with WidgetsBindingObserver {
   late AuthController _v3Auth;
   late LedgerController _v3Ledger;
   late PeopleController _v3People;
-  late bool _ownsV3;
+  late bool _ownsV3Auth;
+  late bool _ownsV3Ledger;
+  late bool _ownsV3People;
   bool _wasRealAccountSession = false;
 
   bool _isRealAccountSession(legacy.AuthState s) =>
@@ -87,35 +89,25 @@ class _SaldoAppState extends State<SaldoApp> with WidgetsBindingObserver {
     _ledger = widget.ledgerController ?? legacy.LedgerController();
     _auth.attachLedger(_ledger);
 
-    _ownsV3 = widget.v3AuthController == null &&
-        widget.v3LedgerController == null &&
-        widget.v3PeopleController == null;
-    if (_ownsV3) {
-      final store = LocalStore();
+    _ownsV3Auth = widget.v3AuthController == null;
+    _ownsV3Ledger = widget.v3LedgerController == null;
+    _ownsV3People = widget.v3PeopleController == null;
+    final store = LocalStore();
+    if (_ownsV3Auth || _ownsV3Ledger || _ownsV3People) {
       _gateway = createDefaultGateway(firebaseInitialized: widget.firebaseReady);
-      _v3Ledger = LedgerController(gateway: _gateway!, store: store);
-      _v3People = PeopleController(gateway: _gateway!, store: store, ledger: _v3Ledger);
-      _v3Auth = AuthController(
-        gateway: _gateway!,
-        store: store,
-        ledger: _v3Ledger,
-        people: _v3People,
-      );
-      if (_ownsAuth) unawaited(_v3Auth.initialize());
-    } else {
-      final store = LocalStore();
-      final needsGateway = widget.v3AuthController == null ||
-          widget.v3LedgerController == null ||
-          widget.v3PeopleController == null;
-      if (needsGateway) {
-        _gateway = createDefaultGateway(firebaseInitialized: widget.firebaseReady);
-      }
-      _v3Ledger = widget.v3LedgerController ?? LedgerController(gateway: _gateway!, store: store);
-      _v3People = widget.v3PeopleController ??
-          PeopleController(gateway: _gateway!, store: store, ledger: _v3Ledger);
-      _v3Auth = widget.v3AuthController ??
-          AuthController(gateway: _gateway!, store: store, ledger: _v3Ledger, people: _v3People);
     }
+    _v3Ledger = widget.v3LedgerController ??
+        LedgerController(gateway: _gateway!, store: store);
+    _v3People = widget.v3PeopleController ??
+        PeopleController(gateway: _gateway!, store: store, ledger: _v3Ledger);
+    _v3Auth = widget.v3AuthController ??
+        AuthController(
+          gateway: _gateway!,
+          store: store,
+          ledger: _v3Ledger,
+          people: _v3People,
+        );
+    if (_ownsAuth && _ownsV3Auth) unawaited(_v3Auth.initialize());
 
     _wasRealAccountSession = _isRealAccountSession(_auth.state);
     _auth.addListener(_handleAuthTransition);
@@ -161,11 +153,9 @@ class _SaldoAppState extends State<SaldoApp> with WidgetsBindingObserver {
     _auth.removeListener(_handleAuthTransition);
     if (_ownsAuth) _auth.dispose();
     if (_ownsLedger) _ledger.dispose();
-    if (_ownsV3) {
-      _v3Auth.dispose();
-      _v3People.dispose();
-      _v3Ledger.dispose();
-    }
+    if (_ownsV3Auth) _v3Auth.dispose();
+    if (_ownsV3People) _v3People.dispose();
+    if (_ownsV3Ledger) _v3Ledger.dispose();
     _gateway?.dispose();
     super.dispose();
   }

@@ -9,67 +9,9 @@ import '../data/backend_gateway.dart';
 import '../data/local_store.dart';
 import 'ledger_controller.dart';
 import 'people_controller.dart';
+import 'state_models.dart';
 
-/// Immutable UI authentication snapshot.
-class AuthState {
-  const AuthState({
-    required this.signedIn,
-    required this.isGuest,
-    required this.uid,
-    required this.email,
-    required this.displayName,
-    this.lastAuthMethod,
-    this.isBusy = false,
-    this.errorMessage,
-    this.infoMessage,
-  });
-
-  const AuthState.signedOut({
-    this.lastAuthMethod,
-    this.errorMessage,
-    this.infoMessage,
-  })  : signedIn = false,
-        isGuest = false,
-        uid = '',
-        email = '',
-        displayName = '',
-        isBusy = false;
-
-  final bool signedIn;
-  final bool isGuest;
-  final String uid;
-  final String email;
-  final String displayName;
-  final String? lastAuthMethod;
-  final bool isBusy;
-  final String? errorMessage;
-  final String? infoMessage;
-
-  AuthState copyWith({
-    bool? signedIn,
-    bool? isGuest,
-    String? uid,
-    String? email,
-    String? displayName,
-    String? lastAuthMethod,
-    bool? isBusy,
-    String? errorMessage,
-    bool clearError = false,
-    String? infoMessage,
-    bool clearInfo = false,
-  }) =>
-      AuthState(
-        signedIn: signedIn ?? this.signedIn,
-        isGuest: isGuest ?? this.isGuest,
-        uid: uid ?? this.uid,
-        email: email ?? this.email,
-        displayName: displayName ?? this.displayName,
-        lastAuthMethod: lastAuthMethod ?? this.lastAuthMethod,
-        isBusy: isBusy ?? this.isBusy,
-        errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
-        infoMessage: clearInfo ? null : (infoMessage ?? this.infoMessage),
-      );
-}
+export 'state_models.dart' show AuthState;
 
 /// Manages Firebase Auth sessions, offline Guest mode, and guest-to-user merge.
 class AuthController extends ChangeNotifier {
@@ -92,6 +34,7 @@ class AuthController extends ChangeNotifier {
   bool _initialized = false;
   bool _disposed = false;
   bool _activating = false;
+  int _authGen = 0;
 
   AuthState get state => _state;
 
@@ -106,22 +49,29 @@ class AuthController extends ChangeNotifier {
   Future<void> initialize() async {
     if (_initialized) return;
     _initialized = true;
+    final gen = _authGen;
     final isGuest = await _store.loadGuestMode();
+    if (gen != _authGen || _disposed) return;
     if (isGuest) {
       await continueAsGuest();
       return;
     }
     final saved = await _store.loadSession();
+    if (gen != _authGen || _disposed) return;
     if (saved != null && saved.uid.isNotEmpty) {
+      _gateway.restoreSession(saved);
       await _activateUserSession(saved, refreshRemote: true);
     }
   }
 
   /// Enters or re-enters offline Guest mode without resetting onboarding.
   Future<void> continueAsGuest() async {
+    final gen = ++_authGen;
     await _store.saveGuestMode(true);
     await _store.saveSession(null);
+    if (gen != _authGen || _disposed) return;
     await _people?.unbindCloudUser();
+    if (gen != _authGen || _disposed) return;
     _state = const AuthState(
       signedIn: true,
       isGuest: true,
@@ -131,13 +81,11 @@ class AuthController extends ChangeNotifier {
     );
     await _ledger?.hydrate('offline');
     await _people?.hydrate('offline');
-    _notify();
+    if (gen == _authGen) _notify();
   }
 
-  Future<bool> signInWithEmail(String email, String password) => _runAuth(
-        'email',
-        () => _gateway.signInWithEmail(email, password),
-      );
+  Future<bool> signInWithEmail(String email, String password) =>
+      _runAuth('email', () => _gateway.signInWithEmail(email, password));
 
   Future<bool> signUpWithEmail({
     required String email,
@@ -153,16 +101,15 @@ class AuthController extends ChangeNotifier {
         ),
       );
 
-  Future<bool> signInWithGoogle() => _runAuth(
-        'google',
-        _gateway.signInWithGoogle,
-      );
+  Future<bool> signInWithGoogle() => _runAuth('google', _gateway.signInWithGoogle);
 
   Future<bool> sendEmailSignInLink(String email) async {
+    final gen = _authGen;
     _state = _state.copyWith(isBusy: true, clearError: true, clearInfo: true);
     _notify();
     try {
       await _gateway.sendEmailSignInLink(email);
+      if (gen != _authGen || _disposed) return false;
       _state = _state.copyWith(
         isBusy: false,
         lastAuthMethod: 'emailLink',
@@ -171,6 +118,7 @@ class AuthController extends ChangeNotifier {
       _notify();
       return true;
     } on BackendException catch (e) {
+      if (gen != _authGen || _disposed) return false;
       _state = _state.copyWith(isBusy: false, errorMessage: e.message);
       _notify();
       return false;
@@ -179,7 +127,9 @@ class AuthController extends ChangeNotifier {
 
   Future<void> signOut() async {
     final wasGuest = _state.isGuest;
-    await _people?.unbindCloudUser();
+    _authGen += 1;
+    await _people?.reset();
+    _ledger?.reset();
     if (!wasGuest) {
       try {
         await _gateway.signOut();
@@ -194,17 +144,21 @@ class AuthController extends ChangeNotifier {
   }
 
   Future<bool> _runAuth(String method, Future<AuthSession> Function() action) async {
+    final gen = ++_authGen;
     _state = _state.copyWith(isBusy: true, clearError: true, clearInfo: true);
     _notify();
     try {
       final session = await action();
+      if (gen != _authGen || _disposed) return false;
       await _activateUserSession(session, method: method, refreshRemote: true);
       return true;
     } on BackendException catch (e) {
+      if (gen != _authGen || _disposed) return false;
       _state = _state.copyWith(isBusy: false, errorMessage: e.message);
       _notify();
       return false;
     } catch (_) {
+      if (gen != _authGen || _disposed) return false;
       _state = _state.copyWith(
         isBusy: false,
         errorMessage: 'Could not sign you in right now. Please try again.',
@@ -226,10 +180,12 @@ class AuthController extends ChangeNotifier {
     String? method,
     required bool refreshRemote,
   }) async {
+    final gen = ++_authGen;
     _activating = true;
     try {
       await _store.saveGuestMode(false);
       await _store.saveSession(session);
+      if (gen != _authGen || _disposed) return;
       _state = AuthState(
         signedIn: true,
         isGuest: false,
@@ -249,23 +205,28 @@ class AuthController extends ChangeNotifier {
           // Stay responsive with cached local data when offline.
         }
       }
+      if (gen != _authGen || _disposed) return;
 
       final base = remote ?? await _store.loadSnapshot(session.uid);
-      final merged = await _store.mergeGuestIntoUser(
-        session.uid,
-        baseUserSnapshot: base,
-      );
-      final effective = merged?.snapshot ?? base ?? const PersonalSnapshot.empty();
+      final merged = await _store.mergeGuestIntoUser(session.uid, baseUserSnapshot: base);
+      if (gen != _authGen || _disposed) return;
+      final queue = await _store.loadQueue(session.uid);
+      if (gen != _authGen || _disposed) return;
 
+      final effective = LocalStore.reconcileSnapshotWithQueue(
+        merged?.snapshot ?? base ?? const PersonalSnapshot.empty(),
+        queue,
+      );
       await _ledger?.hydrate(session.uid, snapshotOverride: effective);
       await _people?.hydrate(session.uid, snapshotOverride: effective);
+      if (gen != _authGen || _disposed) return;
       await _people?.bindCloudUser(session.uid);
       if (_ledger != null && _ledger!.state.pendingSyncCount > 0) {
         await _ledger!.flushPendingSync();
       }
-      _notify();
+      if (gen == _authGen) _notify();
     } finally {
-      _activating = false;
+      if (gen == _authGen) _activating = false;
     }
   }
 

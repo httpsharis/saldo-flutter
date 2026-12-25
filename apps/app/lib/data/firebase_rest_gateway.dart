@@ -44,6 +44,8 @@ class FirebaseRestGateway implements BackendGateway {
   final Duration pollInterval;
 
   AuthSession? _session;
+  int _sessionGen = 0;
+  Object? _refreshToken;
   Future<AuthSession?>? _inFlightRefresh;
   final _authChanges = StreamController<AuthSession?>.broadcast();
   final _sharedTick = StreamController<void>.broadcast();
@@ -59,8 +61,16 @@ class FirebaseRestGateway implements BackendGateway {
   Stream<AuthSession?> get authChanges => _authChanges.stream;
 
   void _setSession(AuthSession? next) {
+    _sessionGen += 1;
+    _refreshToken = null;
+    _inFlightRefresh = null;
     _session = next;
     if (!_authChanges.isClosed) _authChanges.add(next);
+  }
+
+  @override
+  void restoreSession(AuthSession session) {
+    _setSession(session);
   }
 
   void _ensureConfigured() {
@@ -163,22 +173,26 @@ class FirebaseRestGateway implements BackendGateway {
 
   @override
   Future<AuthSession?> refreshSession() {
+    final current = _session;
+    if (current == null || current.refreshToken == null || current.refreshToken!.isEmpty) {
+      return Future.value(current);
+    }
     final existing = _inFlightRefresh;
     if (existing != null) return existing;
-    late final Future<AuthSession?> future;
-    future = _doRefreshSession(() {
-      if (identical(_inFlightRefresh, future)) _inFlightRefresh = null;
-    });
+    final token = Object();
+    final expectedGen = _sessionGen;
+    _refreshToken = token;
+    final future = _doRefreshSession(current, expectedGen, token);
     _inFlightRefresh = future;
     return future;
   }
 
-  Future<AuthSession?> _doRefreshSession(void Function() onDone) async {
+  Future<AuthSession?> _doRefreshSession(
+    AuthSession current,
+    int expectedGen,
+    Object token,
+  ) async {
     try {
-      final current = _session;
-      if (current == null || current.refreshToken == null || current.refreshToken!.isEmpty) {
-        return current;
-      }
       _ensureConfigured();
       final uri = Uri.parse('$tokenBaseUrl/v1/token?key=$apiKey');
       final res = await _send(() => _client.post(
@@ -195,16 +209,21 @@ class FirebaseRestGateway implements BackendGateway {
           isAuthError: true,
         );
       }
+      if (_sessionGen != expectedGen) return _session;
       final expiresIn = int.tryParse(decoded['expires_in']?.toString() ?? '') ?? 3600;
       final refreshed = current.copyWith(
         idToken: decoded['id_token']?.toString() ?? current.idToken,
         refreshToken: decoded['refresh_token']?.toString() ?? current.refreshToken,
         expiresAt: _now().toUtc().add(Duration(seconds: expiresIn)),
       );
-      _setSession(refreshed);
+      _session = refreshed;
+      if (!_authChanges.isClosed) _authChanges.add(refreshed);
       return refreshed;
     } finally {
-      onDone();
+      if (identical(_refreshToken, token)) {
+        _refreshToken = null;
+        _inFlightRefresh = null;
+      }
     }
   }
 
@@ -270,6 +289,34 @@ class FirebaseRestGateway implements BackendGateway {
     );
   }
 
+  Future<List<Map<String, Object?>>> _listAllDocs(String rel) async {
+    final all = <Map<String, Object?>>[];
+    String? pageToken;
+    do {
+      final query = StringBuffer('pageSize=300');
+      if (pageToken != null && pageToken.isNotEmpty) {
+        query.write('&pageToken=${Uri.encodeQueryComponent(pageToken)}');
+      }
+      final res = await _authedRequest('GET', '$_docsBaseUrl/$rel?$query');
+      if (res.statusCode == 404) break;
+      _throwIfError(res);
+      final body = _tryDecode(res.body);
+      final docs = body['documents'];
+      if (docs is List) {
+        for (final d in docs.whereType<Map>()) {
+          final map = Map<String, dynamic>.from(d);
+          final id = (map['name']?.toString() ?? '').split('/').last;
+          all.add({'id': id, ..._decodeDocFields(map)});
+        }
+      }
+      final nextToken = body['nextPageToken']?.toString();
+      pageToken = (nextToken != null && nextToken.isNotEmpty && nextToken != pageToken)
+          ? nextToken
+          : null;
+    } while (pageToken != null);
+    return all;
+  }
+
   @override
   Future<PersonalSnapshot> fetchPersonalSnapshot(String uid) async {
     Future<Map<String, Object?>> getDoc(String rel) async {
@@ -279,28 +326,15 @@ class FirebaseRestGateway implements BackendGateway {
       return _decodeDocFields(_tryDecode(res.body));
     }
 
-    Future<List<Map<String, Object?>>> listCol(String rel) async {
-      final res = await _authedRequest('GET', '$_docsBaseUrl/$rel');
-      if (res.statusCode == 404) return const [];
-      _throwIfError(res);
-      final docs = _tryDecode(res.body)['documents'];
-      if (docs is! List) return const [];
-      return docs.whereType<Map>().map((d) {
-        final map = Map<String, dynamic>.from(d);
-        final id = (map['name']?.toString() ?? '').split('/').last;
-        return {'id': id, ..._decodeDocFields(map)};
-      }).toList();
-    }
-
     final results = await Future.wait([
       getDoc('users/$uid'),
-      listCol('users/$uid/accounts'),
-      listCol('users/$uid/contacts'),
-      listCol('users/$uid/journal'),
-      listCol('users/$uid/budgets'),
-      listCol('users/$uid/subscriptions'),
-      listCol('users/$uid/groups'),
-      listCol('users/$uid/rollups'),
+      _listAllDocs('users/$uid/accounts'),
+      _listAllDocs('users/$uid/contacts'),
+      _listAllDocs('users/$uid/journal'),
+      _listAllDocs('users/$uid/budgets'),
+      _listAllDocs('users/$uid/subscriptions'),
+      _listAllDocs('users/$uid/groups'),
+      _listAllDocs('users/$uid/rollups'),
     ]);
 
     final profile = results[0] as Map<String, Object?>;
@@ -339,6 +373,8 @@ class FirebaseRestGateway implements BackendGateway {
           'name': '$_docsRoot/users/$uid/journal/${entry.id}',
           'fields': _encodeFields(entry.toJson()),
         },
+        // Idempotency guard: fails atomically if this journal entry already committed.
+        'currentDocument': {'exists': false},
       },
     ];
     if (voidEntryId != null && voidEntryId.isNotEmpty) {
@@ -381,6 +417,17 @@ class FirebaseRestGateway implements BackendGateway {
       });
     }
     final res = await _authedRequest('POST', '$_docsBaseUrl:commit', jsonBody: {'writes': writes});
+    if (res.statusCode == 409) return;
+    if (res.statusCode == 400) {
+      final errObj = _tryDecode(res.body)['error'];
+      final status = (errObj is Map ? errObj['status']?.toString() : '')?.toUpperCase() ?? '';
+      final msg = (errObj is Map ? errObj['message']?.toString() : '')?.toLowerCase() ?? '';
+      if (status == 'ALREADY_EXISTS' || msg.contains('already exists')) return;
+      if (status == 'FAILED_PRECONDITION') {
+        final check = await _authedRequest('GET', '$_docsBaseUrl/users/$uid/journal/${entry.id}');
+        if (check.statusCode == 200) return;
+      }
+    }
     _throwIfError(res);
   }
 
@@ -624,14 +671,21 @@ class FirebaseRestGateway implements BackendGateway {
     late StreamController<List<T>> controller;
     Timer? timer;
     StreamSubscription<void>? tickSub;
+    var issuedSeq = 0;
+    var appliedSeq = 0;
 
     Future<void> emit() async {
       if (controller.isClosed) return;
+      final mySeq = ++issuedSeq;
       try {
         final value = await loader();
-        if (!controller.isClosed) controller.add(value);
+        if (mySeq <= appliedSeq || controller.isClosed) return;
+        appliedSeq = mySeq;
+        controller.add(value);
       } catch (e, st) {
-        if (!controller.isClosed) controller.addError(e, st);
+        if (mySeq <= appliedSeq || controller.isClosed) return;
+        appliedSeq = mySeq;
+        controller.addError(e, st);
       }
     }
 
@@ -664,16 +718,8 @@ class FirebaseRestGateway implements BackendGateway {
   }) =>
       _pollStream(() async {
         final col = sharedCollectionForKind(kind);
-        final res = await _authedRequest('GET', '$_docsBaseUrl/$col/$targetId/entries');
-        if (res.statusCode == 404) return const [];
-        _throwIfError(res);
-        final docs = _tryDecode(res.body)['documents'];
-        if (docs is! List) return const [];
-        final items = docs.whereType<Map>().map((d) {
-          final map = Map<String, dynamic>.from(d);
-          final id = (map['name']?.toString() ?? '').split('/').last;
-          return JournalEntry.fromJson({'id': id, ..._decodeDocFields(map)});
-        }).toList()
+        final docs = await _listAllDocs('$col/$targetId/entries');
+        final items = docs.map(JournalEntry.fromJson).toList()
           ..sort((a, b) {
             final c = a.occurredAt.compareTo(b.occurredAt);
             return c != 0 ? c : a.id.compareTo(b.id);

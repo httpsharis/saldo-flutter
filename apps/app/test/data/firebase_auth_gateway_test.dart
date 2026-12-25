@@ -7,6 +7,7 @@ import 'package:http/testing.dart';
 import 'package:saldo/data/backend_gateway.dart';
 import 'package:saldo/data/firebase_native_gateway.dart';
 import 'package:saldo/data/firebase_rest_gateway.dart';
+import 'package:saldo/domain/accounting_engine.dart';
 
 class _FakeGoogleSignInAdapter implements GoogleSignInAdapter {
   int initCalls = 0;
@@ -212,5 +213,195 @@ void main() {
     );
     expect(snapshot.onboardingCompleted, isTrue);
     expect(snapshot.currency, 'PKR');
+  });
+
+  test('rest_gateway_restore_session_across_cold_start', () async {
+    final client = MockClient((request) async {
+      expect(request.headers['Authorization'], 'Bearer tok-restored');
+      if (request.url.path.endsWith('/users/uid-cold-1')) {
+        return http.Response(
+          jsonEncode({
+            'fields': {'currency': {'stringValue': 'USD'}, 'onboardingCompleted': {'booleanValue': true}},
+          }),
+          200,
+        );
+      }
+      return http.Response(jsonEncode({'documents': []}), 200);
+    });
+    final gateway = FirebaseRestGateway(
+      projectId: 'saldo-32bad',
+      apiKey: 'test-key',
+      client: client,
+    );
+    addTearDown(gateway.dispose);
+
+    final saved = AuthSession(
+      uid: 'uid-cold-1',
+      email: 'cold@saldo.app',
+      displayName: 'Cold',
+      idToken: 'tok-restored',
+      expiresAt: DateTime.now().toUtc().add(const Duration(hours: 1)),
+      provider: 'email',
+    );
+    gateway.restoreSession(saved);
+    final snap = await gateway.fetchPersonalSnapshot('uid-cold-1');
+    expect(snap.currency, 'USD');
+    expect(gateway.currentSession?.uid, 'uid-cold-1');
+
+    // refreshSession with null session returns null without throwing LateInitializationError.
+    await gateway.signOut();
+    expect(await gateway.refreshSession(), isNull);
+  });
+
+  test('rest_gateway_paginates_list_col_and_shared_entries', () async {
+    final client = MockClient((request) async {
+      final path = request.url.path;
+      final token = request.url.queryParameters['pageToken'];
+      if (path.endsWith('/users/uid-p/accounts')) {
+        if (token == null) {
+          return http.Response(
+            jsonEncode({
+              'documents': [
+                {
+                  'name': 'projects/saldo-32bad/databases/(default)/documents/users/uid-p/accounts/a1',
+                  'fields': {'name': {'stringValue': 'Cash'}, 'balanceMinor': {'integerValue': '100'}},
+                },
+              ],
+              'nextPageToken': 'page-2',
+            }),
+            200,
+          );
+        }
+        return http.Response(
+          jsonEncode({
+            'documents': [
+              {
+                'name': 'projects/saldo-32bad/databases/(default)/documents/users/uid-p/accounts/a2',
+                'fields': {'name': {'stringValue': 'Bank'}, 'balanceMinor': {'integerValue': '200'}},
+              },
+            ],
+          }),
+          200,
+        );
+      }
+      if (path.endsWith('/shared_tabs/t1/entries')) {
+        if (token == null) {
+          return http.Response(
+            jsonEncode({
+              'documents': [
+                {
+                  'name': 'projects/p/databases/(default)/documents/shared_tabs/t1/entries/e2',
+                  'fields': {
+                    'occurredAt': {'stringValue': '2026-12-26T12:00:00.000Z'},
+                    'memo': {'stringValue': 'Later'},
+                    'category': {'stringValue': 'Food'},
+                    'postings': {'arrayValue': {'values': []}},
+                  },
+                },
+              ],
+              'nextPageToken': 'e-page-2',
+            }),
+            200,
+          );
+        }
+        return http.Response(
+          jsonEncode({
+            'documents': [
+              {
+                'name': 'projects/p/databases/(default)/documents/shared_tabs/t1/entries/e1',
+                'fields': {
+                  'occurredAt': {'stringValue': '2026-12-26T09:00:00.000Z'},
+                  'memo': {'stringValue': 'Earlier'},
+                  'category': {'stringValue': 'Food'},
+                  'postings': {'arrayValue': {'values': []}},
+                },
+              },
+            ],
+          }),
+          200,
+        );
+      }
+      return http.Response(jsonEncode({'documents': []}), 200);
+    });
+
+    final gateway = FirebaseRestGateway(
+      projectId: 'saldo-32bad',
+      apiKey: 'key',
+      client: client,
+      initialSession: AuthSession(
+        uid: 'uid-p',
+        email: 'p@saldo.app',
+        displayName: 'P',
+        idToken: 'tok',
+        expiresAt: DateTime.now().toUtc().add(const Duration(hours: 1)),
+        provider: 'email',
+      ),
+    );
+    addTearDown(gateway.dispose);
+
+    final snap = await gateway.fetchPersonalSnapshot('uid-p');
+    expect(snap.accounts.map((a) => a.id), ['a1', 'a2']);
+
+    final entries = await gateway.watchSharedEntries(kind: 'tab', targetId: 't1').first;
+    expect(entries.map((e) => e.id), ['e1', 'e2']);
+  });
+
+  test('rest_gateway_commit_journal_batch_is_idempotent_on_already_exists', () async {
+    var commitAttempt = 0;
+    final client = MockClient((request) async {
+      if (request.url.path.endsWith('/documents:commit')) {
+        commitAttempt += 1;
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        final journalWrite = (body['writes'] as List).first as Map<String, dynamic>;
+        expect(journalWrite['currentDocument'], {'exists': false});
+        if (commitAttempt == 1) {
+          return http.Response('{"writeResults":[{}]}', 200);
+        }
+        return http.Response(
+          '{"error":{"status":"ALREADY_EXISTS","message":"Document already exists"}}',
+          409,
+        );
+      }
+      return http.Response('{}', 200);
+    });
+
+    final gateway = FirebaseRestGateway(
+      projectId: 'saldo-32bad',
+      apiKey: 'key',
+      client: client,
+      initialSession: AuthSession(
+        uid: 'uid-idem',
+        email: 'idem@saldo.app',
+        displayName: 'Idem',
+        idToken: 'tok',
+        expiresAt: DateTime.now().toUtc().add(const Duration(hours: 1)),
+        provider: 'email',
+      ),
+    );
+    addTearDown(gateway.dispose);
+
+    final entry = AccountingEngine.buildExpense(
+      id: 'exp-idem-1',
+      amountMinor: 50000,
+      currency: 'PKR',
+      category: 'Food',
+      memo: 'Lunch',
+      walletId: 'w-1',
+      occurredAt: DateTime.utc(2026, 12, 26),
+    );
+    await gateway.commitJournalBatch(
+      uid: 'uid-idem',
+      entry: entry,
+      accountDeltasMinor: const {'w-1': -50000},
+      rollupDelta: null,
+    );
+    // Retry must succeed cleanly without throwing or double-applying.
+    await gateway.commitJournalBatch(
+      uid: 'uid-idem',
+      entry: entry,
+      accountDeltasMinor: const {'w-1': -50000},
+      rollupDelta: null,
+    );
+    expect(commitAttempt, 2);
   });
 }
