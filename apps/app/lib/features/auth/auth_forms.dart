@@ -1,0 +1,252 @@
+/// Cohesive v3 email sign-in, account creation, and email-link screen.
+library;
+
+import 'package:flutter/material.dart';
+
+import '../../core/theme.dart';
+import '../../state/app_scope.dart';
+
+/// Clean Login & Sign Up screen wired strictly to [AppScope.authOf].
+class AuthFormsScreen extends StatefulWidget {
+  const AuthFormsScreen({super.key, this.initialSignUp = false});
+  final bool initialSignUp;
+
+  @override
+  State<AuthFormsScreen> createState() => _AuthFormsScreenState();
+}
+
+class _AuthFormsScreenState extends State<AuthFormsScreen> {
+  late bool _isSignUp = widget.initialSignUp;
+  final _nameCtrl = TextEditingController();
+  final _emailCtrl = TextEditingController();
+  final _passwordCtrl = TextEditingController();
+  bool _obscurePassword = true;
+  String? _validationError;
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _emailCtrl.dispose();
+    _passwordCtrl.dispose();
+    super.dispose();
+  }
+
+  bool _isValidEmail(String raw) {
+    final trimmed = raw.trim();
+    final at = trimmed.indexOf('@');
+    return at > 0 && trimmed.indexOf('.', at + 2) > at + 1 && !trimmed.contains(' ');
+  }
+
+  Future<void> _submit() async {
+    final email = _emailCtrl.text.trim();
+    final password = _passwordCtrl.text;
+    if (!_isValidEmail(email)) {
+      setState(() => _validationError = 'Enter a valid email address.');
+      return;
+    }
+    if (password.length < 6) {
+      setState(() => _validationError = 'Password must be at least 6 characters.');
+      return;
+    }
+    setState(() => _validationError = null);
+
+    final auth = AppScope.authOf(context);
+    final ok = _isSignUp
+        ? await auth.signUpWithEmail(
+            email: email,
+            password: password,
+            displayName: _nameCtrl.text.trim().isEmpty ? null : _nameCtrl.text.trim(),
+          )
+        : await auth.signInWithEmail(email, password);
+    if (ok && mounted && Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+    }
+  }
+
+  Future<void> _sendEmailLink() async {
+    final email = _emailCtrl.text.trim();
+    if (!_isValidEmail(email)) {
+      setState(() => _validationError = 'Enter your email address to receive a sign-in link.');
+      return;
+    }
+    setState(() => _validationError = null);
+    await AppScope.authOf(context).sendEmailSignInLink(email);
+  }
+
+  Future<void> _signInWithGoogle() async {
+    setState(() => _validationError = null);
+    final ok = await AppScope.authOf(context).signInWithGoogle();
+    if (ok && mounted && Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final auth = AppScope.authOf(context);
+    return Scaffold(
+      backgroundColor: SaldoColors.canvas,
+      appBar: AppBar(
+        leading: IconButton(
+          tooltip: 'Back',
+          icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 20),
+          onPressed: () => Navigator.of(context).maybePop(),
+        ),
+        title: Text(_isSignUp ? 'Create account' : 'Sign in'),
+      ),
+      body: SafeArea(
+        child: ListenableBuilder(
+          listenable: auth,
+          builder: (context, _) {
+            final st = auth.state;
+            final busy = st.isBusy;
+            final errorText = _validationError ?? st.errorMessage;
+
+            return SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 420),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SaldoSlidingTabs(
+                        labels: const ['Sign in', 'Create account'],
+                        selectedIndex: _isSignUp ? 1 : 0,
+                        onChanged: (idx) => setState(() {
+                          _isSignUp = idx == 1;
+                          _validationError = null;
+                        }),
+                      ),
+                      const SizedBox(height: 20),
+                      SaldoCard(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (_isSignUp) ...[
+                              TextField(
+                                controller: _nameCtrl,
+                                enabled: !busy,
+                                textCapitalization: TextCapitalization.words,
+                                textInputAction: TextInputAction.next,
+                                decoration: const InputDecoration(
+                                  labelText: 'Your name',
+                                  hintText: 'Optional',
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                            ],
+                            TextField(
+                              controller: _emailCtrl,
+                              enabled: !busy,
+                              keyboardType: TextInputType.emailAddress,
+                              autocorrect: false,
+                              textInputAction: TextInputAction.next,
+                              decoration: const InputDecoration(
+                                labelText: 'Email',
+                                hintText: 'you@example.com',
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            TextField(
+                              controller: _passwordCtrl,
+                              enabled: !busy,
+                              obscureText: _obscurePassword,
+                              textInputAction: TextInputAction.done,
+                              onSubmitted: (_) => _submit(),
+                              decoration: InputDecoration(
+                                labelText: 'Password',
+                                hintText: 'At least 6 characters',
+                                suffixIcon: IconButton(
+                                  tooltip: _obscurePassword ? 'Show password' : 'Hide password',
+                                  icon: Icon(
+                                    _obscurePassword
+                                        ? Icons.visibility_outlined
+                                        : Icons.visibility_off_outlined,
+                                    color: SaldoColors.inkMuted,
+                                    size: 20,
+                                  ),
+                                  onPressed: () =>
+                                      setState(() => _obscurePassword = !_obscurePassword),
+                                ),
+                              ),
+                            ),
+                            if (errorText != null) ...[
+                              const SizedBox(height: 14),
+                              _InlineMessage(text: errorText, isError: true),
+                            ],
+                            if (st.infoMessage != null) ...[
+                              const SizedBox(height: 14),
+                              _InlineMessage(text: st.infoMessage!, isError: false),
+                            ],
+                            const SizedBox(height: 18),
+                            if (busy)
+                              const SaldoSkeleton(height: 52, radius: 999)
+                            else
+                              FilledButton(
+                                onPressed: _submit,
+                                child: Text(_isSignUp ? 'Create account' : 'Sign in'),
+                              ),
+                            if (!_isSignUp) ...[
+                              const SizedBox(height: 8),
+                              Center(
+                                child: TextButton(
+                                  onPressed: busy ? null : _sendEmailLink,
+                                  child: const Text('Send sign-in link'),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                      const Row(
+                        children: [
+                          Expanded(child: Divider()),
+                          Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 12),
+                            child: Text(
+                              'or',
+                              style: TextStyle(fontSize: 13, color: SaldoColors.inkWhisper),
+                            ),
+                          ),
+                          Expanded(child: Divider()),
+                        ],
+                      ),
+                      const SizedBox(height: 18),
+                      OutlinedButton.icon(
+                        onPressed: busy ? null : _signInWithGoogle,
+                        icon: const Icon(Icons.g_mobiledata_rounded, size: 24),
+                        label: const Text('Continue with Google'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _InlineMessage extends StatelessWidget {
+  const _InlineMessage({required this.text, required this.isError});
+  final String text;
+  final bool isError;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = isError ? SaldoColors.terracottaSoft : SaldoColors.emeraldSoft;
+    final fg = isError ? SaldoColors.terracotta : SaldoColors.emerald;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(12)),
+      child: Text(
+        text,
+        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: fg),
+      ),
+    );
+  }
+}
