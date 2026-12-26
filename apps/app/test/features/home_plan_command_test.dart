@@ -9,9 +9,12 @@ import 'package:saldo/data/backend_gateway.dart';
 import 'package:saldo/data/local_store.dart';
 import 'package:saldo/data/services/local_prefs.dart';
 import 'package:saldo/domain/models.dart';
+import 'package:saldo/domain/search_engine.dart';
 import 'package:saldo/features/command/command_sheet.dart';
+import 'package:saldo/features/home/entry_sheets.dart';
 import 'package:saldo/features/home/home_screen.dart';
 import 'package:saldo/features/planning/plan_screen.dart';
+import 'package:saldo/features/quick_add/quick_add_sheet.dart';
 import 'package:saldo/features/shell/app_shell.dart';
 import 'package:saldo/state/app_scope.dart';
 import 'package:saldo/state/auth_controller.dart';
@@ -99,8 +102,9 @@ Future<({AuthController auth, LedgerController ledger, PeopleController people, 
     ],
   );
   final now = DateTime.now();
+  final secondEntryAt = now.day > 1 ? DateTime(now.year, now.month, now.day - 1, 12) : DateTime(now.year, now.month, 1, 0, 5);
   await ledger.addExpense(amountMinor: 50000, category: 'Food', memo: 'Morning Coffee', walletId: 'w_cash', occurredAt: now);
-  await ledger.addExpense(amountMinor: 120000, category: 'Transport', memo: 'Airport Ride', walletId: 'w_meezan', occurredAt: now.subtract(const Duration(days: 1)));
+  await ledger.addExpense(amountMinor: 120000, category: 'Transport', memo: 'Airport Ride', walletId: 'w_meezan', occurredAt: secondEntryAt);
   await people.addContact(id: 'c_ali', name: 'Ali');
   await people.addContact(id: 'c_sara', name: 'Sara');
   await people.recordTabCharge(counterpartyId: 'c_ali', amountMinor: 80000, youPaid: false, memo: 'Dinner tab');
@@ -113,14 +117,22 @@ Widget _wrap(({AuthController auth, LedgerController ledger, PeopleController pe
     );
 
 void main() {
-  test('Money.evaluateExpression handles arithmetic expressions and edge cases', () {
+  test('Money.evaluateExpression and formatEditable handle exact rational rounding and malformed commas', () {
     expect(Money.evaluateExpression('1200+350', currency: 'PKR'), 155000);
     expect(Money.evaluateExpression('1000-250', currency: 'PKR'), 75000);
     expect(Money.evaluateExpression('450+', currency: 'PKR'), 45000);
     expect(Money.evaluateExpression('250*3', currency: 'PKR'), 75000);
     expect(Money.evaluateExpression('1000/4', currency: 'PKR'), 25000);
+    expect(Money.evaluateExpression('1.005+0', currency: 'PKR'), 101);
+    expect(Money.evaluateExpression('1.005+0', currency: 'PKR'), Money.parseToMinor('1.005', currency: 'PKR'));
+    expect(Money.evaluateExpression('1,200+350', currency: 'PKR'), 155000);
+    expect(Money.evaluateExpression('1,23+1', currency: 'PKR'), isNull);
+    expect(Money.evaluateExpression('12,50', currency: 'PKR'), isNull);
     expect(Money.evaluateExpression('100/0', currency: 'PKR'), isNull);
     expect(Money.evaluateExpression('', currency: 'PKR'), isNull);
+    expect(Money.formatEditable(50050, currency: 'PKR'), '500.50');
+    expect(Money.formatEditable(50000, currency: 'PKR'), '500');
+    expect(Money.formatEditable(500, currency: 'JPY'), '500');
   });
 
   testWidgets('Home screen renders balance hero, wallets, People net, Spotlight bar + Split, day groups, and Filter sheet', (tester) async {
@@ -308,8 +320,12 @@ void main() {
     expect(env.ledger.state.entries.length, entriesBefore);
     expect(env.ledger.state.accounts.firstWhere((w) => w.id == 'w_meezan').balanceMinor, meezanBefore);
 
-    // Toggle wallet pill -> switches to Outside wallets and updates preview live!
+    // Toggle wallet pill -> cycles Meezan -> Cash -> Outside wallets -> Meezan!
     await tester.tap(find.text('Meezan').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Cash'), findsWidgets);
+
+    await tester.tap(find.text('Cash').last);
     await tester.pumpAndSettle();
     expect(find.text('Outside wallets'), findsOneWidget);
     expect(find.text('Untouched'), findsOneWidget);
@@ -318,6 +334,22 @@ void main() {
     await tester.tap(find.text('Outside wallets'));
     await tester.pumpAndSettle();
     expect(find.text('Meezan'), findsWidgets);
+
+    // Cycle SplitMode pill (Equal -> Exact -> % -> Shares -> Equal) without dead-ending Confirm!
+    await tester.tap(find.text('Split: Equal'));
+    await tester.pumpAndSettle();
+    expect(find.text('Split: Exact'), findsOneWidget);
+    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Confirm')).onPressed, isNotNull);
+    await tester.tap(find.text('Split: Exact'));
+    await tester.pumpAndSettle();
+    expect(find.text('Split: %'), findsOneWidget);
+    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Confirm')).onPressed, isNotNull);
+    await tester.tap(find.text('Split: %'));
+    await tester.pumpAndSettle();
+    expect(find.text('Split: Shares'), findsOneWidget);
+    await tester.tap(find.text('Split: Shares'));
+    await tester.pumpAndSettle();
+    expect(find.text('Split: Equal'), findsOneWidget);
 
     // Tap Confirm -> deducts 3,000 from Meezan and shows Undo button
     await tester.tap(find.widgetWithText(FilledButton, 'Confirm'));
@@ -365,4 +397,175 @@ void main() {
       }
     }
   });
+
+  testWidgets('QuickAddSheet guards empty wallets and supports explicit Other-paid payer + deduplicated live preview', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() { tester.view.resetPhysicalSize(); tester.view.resetDevicePixelRatio(); });
+
+    // 1. Empty wallet guard shows inline Add wallet CTA and prevents crash.
+    final emptyStore = LocalStore(prefs: _MemPrefs());
+    final emptyGw = _FakeGateway();
+    final emptyLedger = LedgerController(gateway: emptyGw, store: emptyStore);
+    final emptyPeople = PeopleController(gateway: emptyGw, store: emptyStore, ledger: emptyLedger);
+    final emptyAuth = AuthController(gateway: emptyGw, store: emptyStore, ledger: emptyLedger, people: emptyPeople);
+    addTearDown(() { emptyAuth.dispose(); emptyPeople.dispose(); emptyLedger.dispose(); emptyGw.dispose(); });
+    await emptyAuth.continueAsGuest();
+    final emptyEnv = (auth: emptyAuth, ledger: emptyLedger, people: emptyPeople, gw: emptyGw);
+
+    await tester.pumpWidget(_wrap(emptyEnv, Scaffold(body: Builder(builder: (ctx) => Center(child: FilledButton(onPressed: () => showQuickAddSheet(ctx), child: const Text('QA')))))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('QA'));
+    await tester.pumpAndSettle();
+    expect(find.text('Add wallet'), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('5').last);
+    await tester.pump();
+    await tester.tap(find.text('Save expense'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Add a wallet first'), findsOneWidget);
+    Navigator.of(tester.element(find.text('Save expense'))).pop();
+    await tester.pumpAndSettle();
+
+    // 2. Multi-participant Split with Other paid selects Sara explicitly and deduplicates preview.
+    final env = await _seed();
+    addTearDown(() { env.auth.dispose(); env.people.dispose(); env.ledger.dispose(); env.gw.dispose(); });
+    await tester.pumpWidget(_wrap(env, Scaffold(body: Builder(builder: (ctx) => Center(child: FilledButton(onPressed: () => showQuickAddSheet(ctx, initialMode: QuickAddMode.split), child: const Text('SplitQA')))))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('SplitQA'));
+    await tester.pumpAndSettle();
+
+    // Select Sara in addition to Ali (default selected) -> 3 people total.
+    await tester.tap(find.text('Sara'));
+    await tester.pumpAndSettle();
+    for (final key in ['3', '0', '0', '0']) {
+      await tester.tap(find.bySemanticsLabel(key).last);
+      await tester.pump();
+    }
+    expect(find.textContaining('Equal split (3 people)'), findsOneWidget);
+
+    // Typing "Ali" (already selected) must deduplicate and stay at 3 people!
+    await tester.enterText(find.byType(TextField).first, 'Ali');
+    await tester.pump();
+    expect(find.textContaining('Equal split (3 people)'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).first, '');
+    await tester.pump();
+
+    // Switch to Other paid -> Keep outside wallets hides and Paid by selector appears.
+    await tester.tap(find.text('Other paid'));
+    await tester.pumpAndSettle();
+    expect(find.text('Keep outside wallets'), findsNothing);
+    expect(find.text('Paid by'), findsOneWidget);
+
+    // Choose Sara as explicit payer and save.
+    await tester.tap(find.text('Sara').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save split'));
+    await tester.pumpAndSettle();
+
+    final grp = env.people.state.groups.last;
+    final nets = env.people.groupNetBalancesMinor(grp.id);
+    // Sara paid 3,000 for 3 people -> Sara is owed +2,000; self & Ali each owe -1,000!
+    expect(nets['c_sara'], 200000);
+    expect(nets['self'], -100000);
+    expect(nets['c_ali'], -100000);
+  });
+
+  testWidgets('PlanScreen guards empty wallets and Plan/Filter forms preserve fractional 500.50 amounts', (tester) async {
+    final env = await _seed();
+    addTearDown(() { env.auth.dispose(); env.people.dispose(); env.ledger.dispose(); env.gw.dispose(); });
+    await env.ledger.upsertBudget(const BudgetLimit(id: 'b_frac', category: 'Food', limitMinor: 50050));
+    await env.ledger.upsertSubscription(RecurringPlan(id: 'p_frac', name: 'Cloud Plan', amountMinor: 50050, nextDueAt: DateTime.now().add(const Duration(days: 2))));
+
+    await tester.pumpWidget(_wrap(env, const Scaffold(body: PlanScreen())));
+    await tester.pumpAndSettle();
+
+    // Opening fractional budget edit form preserves "500.50" (not truncated to "500")!
+    await tester.tap(find.text('Food'));
+    await tester.pumpAndSettle();
+    expect(find.text('500.50'), findsOneWidget);
+    Navigator.of(tester.element(find.text('Save budget'))).pop();
+    await tester.pumpAndSettle();
+
+    // Opening fractional package edit form preserves "500.50"!
+    await tester.tap(find.text('Packages'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cloud Plan'));
+    await tester.pumpAndSettle();
+    expect(find.text('500.50'), findsOneWidget);
+    Navigator.of(tester.element(find.text('Save package'))).pop();
+    await tester.pumpAndSettle();
+
+    // Empty-wallet PlanScreen shows SnackBar guard instead of throwing when tapping Log payment.
+    final emptyStore = LocalStore(prefs: _MemPrefs());
+    final emptyGw = _FakeGateway();
+    final emptyLedger = LedgerController(gateway: emptyGw, store: emptyStore);
+    final emptyPeople = PeopleController(gateway: emptyGw, store: emptyStore, ledger: emptyLedger);
+    final emptyAuth = AuthController(gateway: emptyGw, store: emptyStore, ledger: emptyLedger, people: emptyPeople);
+    addTearDown(() { emptyAuth.dispose(); emptyPeople.dispose(); emptyLedger.dispose(); emptyGw.dispose(); });
+    await emptyAuth.continueAsGuest();
+    await emptyLedger.upsertSubscription(RecurringPlan(id: 'p_e', name: 'Fiber', amountMinor: 50000, nextDueAt: DateTime.now()));
+    final emptyEnv = (auth: emptyAuth, ledger: emptyLedger, people: emptyPeople, gw: emptyGw);
+
+    await tester.pumpWidget(_wrap(emptyEnv, const Scaffold(body: PlanScreen())));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Packages'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Log payment'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Add a wallet first'), findsOneWidget);
+
+    // Filter sheet preserves fractional minMinor/maxMinor (50050 -> "500.50").
+    await tester.pumpWidget(_wrap(env, Scaffold(body: Builder(builder: (ctx) => Center(child: FilledButton(
+      onPressed: () => showFilterSheet(ctx, current: const LedgerFilter(minMinor: 50050, maxMinor: 125075), ledger: env.ledger.state),
+      child: const Text('OpenFilter'),
+    ))))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('OpenFilter'));
+    await tester.pumpAndSettle();
+    expect(find.text('500.50'), findsOneWidget);
+    expect(find.text('1250.75'), findsOneWidget);
+  });
+
+  testWidgets('CommandSheet locks draft-editing pills and input while confirmation is in flight', (tester) async {
+    final env = await _seed();
+    addTearDown(() { env.auth.dispose(); env.people.dispose(); env.ledger.dispose(); env.gw.dispose(); });
+    final gate = Completer<void>();
+    final slowEngine = _SlowConfirmEngine(gate);
+
+    await tester.pumpWidget(_wrap(env, Scaffold(body: Builder(builder: (ctx) => Center(child: FilledButton(onPressed: () => showCommandSheet(ctx, engine: slowEngine), child: const Text('Cmd')))))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cmd'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField).first, 'spent 500 on coffee from cash');
+    await tester.pump();
+    await tester.tap(find.bySemanticsLabel('Ask Saldo'));
+    await tester.pumpAndSettle();
+    expect(find.text('Confirm first'), findsOneWidget);
+
+    // Start confirming (blocks on gate).
+    await tester.tap(find.widgetWithText(FilledButton, 'Confirm'));
+    await tester.pump();
+
+    // Input field is locked and tapping wallet pill while confirming does NOT mutate the draft.
+    expect(tester.widget<TextField>(find.byType(TextField).first).enabled, isFalse);
+    await tester.tap(find.text('Cash').last);
+    await tester.pump();
+    expect(find.text('Cash'), findsWidgets);
+
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Saved'), findsOneWidget);
+  });
+}
+
+class _SlowConfirmEngine extends AiCommandEngine {
+  _SlowConfirmEngine(this.gate) : super(apiKey: '');
+  final Completer<void> gate;
+
+  @override
+  Future<AiExecutionResult> executeConfirmed({required AiActionDraft draft, required LedgerController ledger, required PeopleController people}) async {
+    await gate.future;
+    return super.executeConfirmed(draft: draft, ledger: ledger, people: people);
+  }
 }

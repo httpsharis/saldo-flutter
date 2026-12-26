@@ -168,20 +168,47 @@ class PeopleController extends ChangeNotifier {
     return entry;
   }
 
+  /// Voids a tab or group entry cleanly across PeopleController and LedgerController.
+  Future<JournalEntry> voidPeopleEntry(String entryId) async {
+    final gen = _scopeGen, scope = _state.scope;
+    final original = _state.tabEntries.where((e) => e.id == entryId).firstOrNull ?? _state.groupEntries.where((e) => e.id == entryId).firstOrNull ?? _ledger.state.entries.where((e) => e.id == entryId).firstOrNull;
+    if (original == null) throw StateError('Entry not found.');
+    final reversal = AccountingEngine.buildReversal(id: newScopedId('rev'), original: original, occurredAt: DateTime.now().toUtc(), createdByUid: _gateway.currentSession?.uid);
+    final isTab = original.sharedTabId != null && original.groupId == null, isGroup = original.groupId != null;
+    final deltas = <String, int>{};
+    if (isTab) {
+      for (final p in reversal.postings.where((p) => p.accountClass == AccountClass.counterparty)) {
+        final cpId = p.counterpartyId ?? p.accountId.replaceFirst('person:', '');
+        deltas.update(cpId, (v) => v + p.amountMinor, ifAbsent: () => p.amountMinor);
+      }
+    }
+    _state = _state.copyWith(
+      contacts: List.unmodifiable(deltas.isEmpty ? _state.contacts : _state.contacts.map((c) => deltas.containsKey(c.id) ? c.copyWith(balanceMinor: c.balanceMinor + deltas[c.id]!) : c).toList()),
+      tabEntries: List.unmodifiable(isTab ? [..._state.tabEntries.map((e) => e.id == original.id ? e.copyWith(status: EntryStatus.voided) : e), reversal] : _state.tabEntries),
+      groupEntries: List.unmodifiable(isGroup ? [..._state.groupEntries.map((e) => e.id == original.id ? e.copyWith(status: EntryStatus.voided) : e), reversal] : _state.groupEntries),
+    );
+    await _persistSlice(scope, gen);
+    if (_ledger.state.entries.any((e) => e.id == original.id)) {
+      await _ledger.commitEntry(reversal, voidEntryId: original.id, counterpartyDeltasMinor: deltas, rollupOccurredAtOverride: original.occurredAt);
+    } else { await _enqueueJournal(scope, reversal, counterpartyDeltas: deltas, voidEntryId: original.id); }
+    if (gen == _scopeGen) _notify();
+    return reversal;
+  }
+
   /// Returns zero-sum net balances (`+` receives, `-` owes) for [groupId].
   Map<String, int> groupNetBalancesMinor(String groupId, {String selfId = 'self'}) {
+    final groupList = _state.groupEntries.where((e) => e.groupId == groupId).toList();
+    final reversedIds = {for (final e in [...groupList, ..._ledger.state.entries]) if (e.isReversal) e.reversesEntryId!};
+    final ledgerVoided = {for (final e in _ledger.state.entries) if (e.status == EntryStatus.voided) e.id};
     final nets = <String, int>{};
-    for (final entry in _state.groupEntries.where((e) => e.groupId == groupId)) {
+    for (final entry in groupList) {
+      if (entry.status == EntryStatus.voided || entry.isReversal || reversedIds.contains(entry.id) || ledgerVoided.contains(entry.id)) continue;
       final isWalletBill = entry.postings.any((p) => p.accountClass != AccountClass.counterparty);
       for (final p in entry.postings) {
         if (p.accountClass != AccountClass.counterparty) continue;
         final id = p.counterpartyId ?? p.accountId.replaceFirst('person:', '');
-        if (isWalletBill) {
-          nets.update(id, (v) => v - p.amountMinor, ifAbsent: () => -p.amountMinor);
-          nets.update(selfId, (v) => v + p.amountMinor, ifAbsent: () => p.amountMinor);
-        } else {
-          nets.update(id, (v) => v + p.amountMinor, ifAbsent: () => p.amountMinor);
-        }
+        if (isWalletBill) { nets.update(id, (v) => v - p.amountMinor, ifAbsent: () => -p.amountMinor); nets.update(selfId, (v) => v + p.amountMinor, ifAbsent: () => p.amountMinor); }
+        else { nets.update(id, (v) => v + p.amountMinor, ifAbsent: () => p.amountMinor); }
       }
     }
     return {for (final e in nets.entries) if (e.value != 0) e.key: e.value};
@@ -268,10 +295,10 @@ class PeopleController extends ChangeNotifier {
   void _setError(Object error, int gen) { if (gen == _scopeGen && !_disposed) { _state = _state.copyWith(lastError: error.toString()); _notify(); } }
   Counterparty? _contactById(String id) { for (final c in _state.contacts) { if (c.id == id) return c; } return null; }
 
-  Future<void> _enqueueJournal(String scope, JournalEntry entry, {Map<String, int> counterpartyDeltas = const {}}) async {
+  Future<void> _enqueueJournal(String scope, JournalEntry entry, {Map<String, int> counterpartyDeltas = const {}, String? voidEntryId}) async {
     await _store.enqueue(scope, PendingMutation(
       id: 'journal_${entry.id}', kind: 'journalBatch',
-      payload: {'entry': entry.toJson(), 'accountDeltasMinor': const <String, int>{}, 'counterpartyDeltasMinor': counterpartyDeltas, 'rollupDelta': null},
+      payload: {'entry': entry.toJson(), 'accountDeltasMinor': const <String, int>{}, 'counterpartyDeltasMinor': counterpartyDeltas, 'rollupDelta': null, 'voidEntryId': ?voidEntryId},
       createdAt: DateTime.now().toUtc(),
     ));
     await _ledger.refreshPendingCount();

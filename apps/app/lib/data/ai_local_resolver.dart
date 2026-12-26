@@ -27,9 +27,9 @@ abstract final class AiLocalResolver {
   /// Deduplicated active entries across personal ledger and people slices, newest first.
   static List<JournalEntry> activeEntries(LedgerViewState ledger, PeopleState people) {
     final byId = <String, JournalEntry>{
-      for (final e in ledger.entries) e.id: e,
       for (final e in people.tabEntries) e.id: e,
       for (final e in people.groupEntries) e.id: e,
+      for (final e in ledger.entries) e.id: e,
     };
     final reversed = {for (final e in byId.values) if (e.isReversal) e.reversesEntryId!};
     return byId.values.where((e) => e.status != EntryStatus.voided && !e.isReversal && !reversed.contains(e.id)).toList()
@@ -84,9 +84,11 @@ abstract final class AiLocalResolver {
     }
     if (RegExp(r'\b(how much|total spent|what did i spend|spending on)\b').hasMatch(lower)) {
       final q = raw.replaceAll(RegExp(r'\b(how much|did i|have i|total|what|spend|spent|spending|on|my|in total)\b', caseSensitive: false), ' ').replaceAll('?', '').replaceAll(RegExp(r'\s+'), ' ').trim();
-      final res = SearchEngine.search(entries: activeEntries(l, p), wallets: l.accounts, contacts: p.contacts, groups: p.groups, budgets: l.budgets, subscriptions: l.subscriptions, filter: LedgerFilter(query: q, kind: EntryKindFilter.expense), now: ref);
+      final res = SearchEngine.search(entries: activeEntries(l, p), wallets: l.accounts, contacts: p.contacts, groups: p.groups, budgets: l.budgets, subscriptions: l.subscriptions, filter: LedgerFilter(query: q), now: ref, monthStartDay: l.monthStartDay, weekStartDay: l.weekStartDay);
+      final spendEntries = res.entries.where((e) => SearchEngine.expenseShareMinor(e) > 0).toList();
+      final totalSpent = spendEntries.fold(0, (s, e) => s + SearchEngine.expenseShareMinor(e));
       final period = res.activeMonthLabel != null ? ' in ${res.activeMonthLabel}' : '';
-      return AiAnswerProposal(message: 'You spent ${Money.formatCompactMinor(res.matchedExpenseMinor, currency: ccy)}$period across ${res.entries.length} matching transactions.');
+      return AiAnswerProposal(message: 'You spent ${Money.formatCompactMinor(totalSpent, currency: ccy)}$period across ${spendEntries.length} matching transactions.');
     }
     return null;
   }
@@ -101,10 +103,14 @@ abstract final class AiLocalResolver {
     }
     final m = RegExp(r'^(?:change|edit|update|fix)\s+(.+?)\s+to\s+([\d,]+(?:\.\d+)?)\s*$', caseSensitive: false).firstMatch(raw);
     if (m == null) return null;
-    final t = _resolveEntry(m.group(1)!, entries, l, p, ref), amt = Money.parseToMinor(m.group(2)!, currency: l.currency);
-    if (t == null || amt == null || amt <= 0) return const AiAnswerProposal(message: 'Could not match that transaction or new amount.');
+    final t = _resolveEntry(m.group(1)!, entries, l, p, ref);
+    if (t == null) return const AiAnswerProposal(message: 'Could not match that transaction or new amount.');
+    final kind = SearchEngine.classifyEntry(t);
+    if (kind == EntryKindFilter.split || kind == EntryKindFilter.tab) return const AiAnswerProposal(message: 'Splits and person tabs cannot be edited directly—undo and add a new one instead.');
+    final entryCcy = t.postings.isNotEmpty ? t.postings.first.currency : l.currency, amt = Money.parseToMinor(m.group(2)!, currency: entryCcy);
+    if (amt == null || amt <= 0) return const AiAnswerProposal(message: 'Could not match that transaction or new amount.');
     final wIds = {for (final w in l.accounts) w.id};
-    final d = AiActionDraft(type: AiActionType.editEntry, amountMinor: amt, currency: t.postings.isNotEmpty ? t.postings.first.currency : l.currency, category: t.category, memo: t.memo, occurredAt: t.occurredAt, walletId: t.postings.where((x) => wIds.contains(x.accountId)).map((x) => x.accountId).firstOrNull, targetEntryId: t.id);
+    final d = AiActionDraft(type: AiActionType.editEntry, amountMinor: amt, currency: entryCcy, category: t.category, memo: t.memo, occurredAt: t.occurredAt, walletId: t.postings.where((x) => wIds.contains(x.accountId)).map((x) => x.accountId).firstOrNull, targetEntryId: t.id);
     return AiConfirmProposal(message: 'Review the updated amount before saving.', draft: d, preview: preview(d, l, p));
   }
 
@@ -123,11 +129,11 @@ abstract final class AiLocalResolver {
       final daysM = RegExp(r'every\s+(\d+)\s+days?', caseSensitive: false).firstMatch(raw);
       final days = daysM != null ? int.parse(daysM.group(1)!) : (lower.contains('weekly') ? 7 : (lower.contains('yearly') ? 365 : 30));
       final stripped = raw.replaceAll(RegExp(r'every\s+\d+\s+days?', caseSensitive: false), ' ');
-      final amt = _firstAmt(stripped, ccy);
+      final w = _wallet(raw, l.accounts), wCcy = w?.currency ?? ccy, amt = _firstAmt(stripped, wCcy);
       if (amt == null) return null;
       final label = _title(stripped.replaceAll(RegExp(r'\b(add|create|new|package|subscription|recurring|monthly|weekly|yearly|plan|for|at|rs\.?|pkr)\b', caseSensitive: false), ' ')
           .replaceAll(RegExp(r'[\d,]+(?:\.\d+)?'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim());
-      final d = AiActionDraft(type: AiActionType.upsertPackage, amountMinor: amt, currency: ccy, category: 'Subscriptions', memo: label.isEmpty ? 'Package' : label, occurredAt: ref, cycleDays: days, walletId: _wallet(raw, l.accounts)?.id);
+      final d = AiActionDraft(type: AiActionType.upsertPackage, amountMinor: amt, currency: wCcy, category: 'Subscriptions', memo: label.isEmpty ? 'Package' : label, occurredAt: ref, cycleDays: days, walletId: w?.id);
       return AiConfirmProposal(message: 'Confirm recurring package for ${d.memo}.', draft: d, preview: preview(d, l, p));
     }
     final wm = RegExp(r'\b(?:add|create|new)\s+(wallet|account|bank|card)\s+([a-zA-Z][\w\s]{0,24})', caseSensitive: false).firstMatch(raw);
@@ -140,7 +146,8 @@ abstract final class AiLocalResolver {
   static AiProposal? _tryTransfer(String raw, LedgerViewState l, PeopleState p, DateTime ref, AiPreviewFn preview) {
     final m = RegExp(r'\b(?:transfer|move)\b.*?\bfrom\s+(.+?)\s+to\s+(.+)$', caseSensitive: false).firstMatch(raw);
     if (m == null) return null;
-    final amt = _firstAmt(raw, l.currency), fromW = _wallet(m.group(1)!, l.accounts), toW = _wallet(m.group(2)!, l.accounts);
+    final fromW = _wallet(m.group(1)!, l.accounts), toW = _wallet(m.group(2)!, l.accounts);
+    final amt = _firstAmt(raw, fromW?.currency ?? l.currency);
     if (amt == null || fromW == null || toW == null) return null;
     final d = AiActionDraft(type: AiActionType.transfer, amountMinor: amt, currency: fromW.currency, category: 'Transfer', memo: '${fromW.name} to ${toW.name}', occurredAt: ref, walletId: fromW.id, toWalletId: toW.id);
     return AiConfirmProposal(message: 'Confirm wallet transfer.', draft: d, preview: preview(d, l, p));
@@ -148,7 +155,7 @@ abstract final class AiLocalResolver {
 
   static AiProposal? _trySplit(String raw, String lower, LedgerViewState l, PeopleState p, DateTime ref, AiPreviewFn preview) {
     if (!RegExp(r'\bsplit\b').hasMatch(lower)) return null;
-    final ccy = l.currency, amt = _firstAmt(raw, ccy);
+    final explicitW = _wallet(raw, l.accounts), ccy = (explicitW ?? _primary(l.accounts))?.currency ?? l.currency, amt = _firstAmt(raw, ccy);
     if (amt == null) return null;
 
     var mode = SplitMode.equal, work = raw;
@@ -184,7 +191,7 @@ abstract final class AiLocalResolver {
     for (final name in rawNames) {
       final res = _resolveContact(name, p.contacts, raw);
       if (res.clarify != null) return res.clarify;
-      final id = res.contact?.id ?? 'new_${name.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '_')}';
+      final id = res.contact?.id ?? 'new:${name.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '_')}';
       if (!ids.contains(id)) { ids.add(id); names[id] = res.contact?.name ?? _title(name); }
     }
 
@@ -194,7 +201,8 @@ abstract final class AiLocalResolver {
       final payer = _resolveContact(payerToken, p.contacts, raw);
       if (payer.clarify != null) return payer.clarify;
       paidBySelf = false;
-      paidById = payer.contact?.id ?? ids.firstWhere((id) => names[id]!.toLowerCase() == payerToken!.toLowerCase(), orElse: () => ids.last);
+      final matchedId = ids.where((id) => names[id]!.toLowerCase() == payerToken!.toLowerCase()).firstOrNull;
+      paidById = payer.contact?.id ?? matchedId ?? 'new:${payerToken.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '_')}';
       if (!ids.contains(paidById)) { ids.add(paidById); names[paidById] = payer.contact?.name ?? _title(payerToken); }
     }
 
@@ -203,11 +211,11 @@ abstract final class AiLocalResolver {
         .replaceFirst(RegExp(r'[\d,]+(?:\.\d+)?'), '').replaceAll(RegExp(r'\s+'), ' ').trim();
     final memo = memoRaw.isEmpty ? 'Shared bill' : _title(memoRaw);
     final keepSeparate = !paidBySelf || lower.contains('outside') || lower.contains('separate');
-    final w = keepSeparate ? null : (_wallet(raw, l.accounts) ?? _primary(l.accounts));
+    final w = keepSeparate ? null : (explicitW ?? _primary(l.accounts));
     final grp = p.groups.where((g) => g.memberIds.length == ids.length && g.memberIds.toSet().containsAll(ids)).firstOrNull;
 
     final d = AiActionDraft(
-      type: AiActionType.addGroupBill, amountMinor: amt, currency: ccy, category: _inferCat(memo), memo: memo,
+      type: AiActionType.addGroupBill, amountMinor: amt, currency: w?.currency ?? ccy, category: _inferCat(memo), memo: memo,
       occurredAt: ref, walletId: w?.id, groupId: grp?.id, groupName: grp?.name ?? '$memo split',
       paidBySelf: paidBySelf, paidById: paidById, participantIds: ids, participantNames: names,
       splitMode: mode, splitWeights: weights, keepSeparate: keepSeparate,
@@ -231,13 +239,14 @@ abstract final class AiLocalResolver {
 
     final setM = RegExp(r'\b(?:settle|settled)\s+([\d,]+(?:\.\d+)?)\s+with\s+([A-Za-z][A-Za-z ]{0,24})', caseSensitive: false).firstMatch(raw);
     if (setM != null) {
-      final amt = Money.parseToMinor(setM.group(1)!, currency: ccy);
       final token = setM.group(2)!.replaceAll(RegExp(r'\b(from|via|using|in)\b.*$', caseSensitive: false), '').trim();
+      final res = _resolveContact(token, p.contacts, raw);
+      if (res.clarify != null) return res.clarify;
+      final w = _wallet(raw, l.accounts), amtCcy = w?.currency ?? res.contact?.currency ?? ccy;
+      final amt = Money.parseToMinor(setM.group(1)!, currency: amtCcy);
       if (amt != null && amt > 0) {
-        final res = _resolveContact(token, p.contacts, raw);
-        if (res.clarify != null) return res.clarify;
-        final w = _wallet(raw, l.accounts), name = res.contact?.name ?? _title(token);
-        final d = AiActionDraft(type: AiActionType.settlePerson, amountMinor: amt, currency: ccy, category: 'Settlement', memo: 'Settled with $name', occurredAt: ref, walletId: w?.id, counterpartyId: res.contact?.id, counterpartyName: name, paidBySelf: (res.contact?.balanceMinor ?? -1) <= 0, keepSeparate: w == null);
+        final name = res.contact?.name ?? _title(token);
+        final d = AiActionDraft(type: AiActionType.settlePerson, amountMinor: amt, currency: amtCcy, category: 'Settlement', memo: 'Settled with $name', occurredAt: ref, walletId: w?.id, counterpartyId: res.contact?.id, counterpartyName: name, paidBySelf: (res.contact?.balanceMinor ?? -1) <= 0, keepSeparate: w == null);
         return AiConfirmProposal(message: 'Confirm settlement details.', draft: d, preview: preview(d, l, p));
       }
     }
@@ -246,13 +255,14 @@ abstract final class AiLocalResolver {
     if (gaveM == null) return null;
     final verb = (gaveM.group(1) ?? gaveM.group(4))!.toLowerCase();
     final token = (gaveM.group(2) ?? gaveM.group(6))!.replaceAll(RegExp(r'\b(from|via|using|in)\b.*$', caseSensitive: false), '').trim();
-    final rawNum = (gaveM.group(3) ?? gaveM.group(5))!, amt = Money.parseToMinor(rawNum, currency: ccy);
+    final w = _wallet(raw, l.accounts), amtCcy = w?.currency ?? ccy;
+    final rawNum = (gaveM.group(3) ?? gaveM.group(5))!, amt = Money.parseToMinor(rawNum, currency: amtCcy);
     if (amt == null || amt <= 0 || (verb != 'lent' && !p.contacts.any((c) => _contactHit(c, token)))) return null;
     final res = _resolveContact(token, p.contacts, raw);
     if (res.clarify != null) return res.clarify;
-    final w = _wallet(raw, l.accounts), wSuf = w != null ? ' from ${w.name}' : '', name = res.contact?.name ?? _title(token);
+    final wSuf = w != null ? ' from ${w.name}' : '', name = res.contact?.name ?? _title(token);
     if (verb != 'lent' && res.contact != null && res.contact!.balanceMinor < 0) {
-      final aFmt = Money.formatCompactMinor(amt, currency: ccy), oweFmt = Money.formatCompactMinor(-res.contact!.balanceMinor, currency: ccy);
+      final aFmt = Money.formatCompactMinor(amt, currency: amtCcy), oweFmt = Money.formatCompactMinor(-res.contact!.balanceMinor, currency: res.contact!.currency);
       return AiClarifyProposal(
         question: 'You currently owe $name $oweFmt. How should we record $aFmt?',
         options: [
@@ -261,22 +271,22 @@ abstract final class AiLocalResolver {
         ],
       );
     }
-    final d = AiActionDraft(type: AiActionType.addTabCharge, amountMinor: amt, currency: ccy, category: 'Person Tab', memo: verb == 'lent' ? 'Loan to $name' : 'Paid $name', occurredAt: ref, walletId: w?.id, counterpartyId: res.contact?.id, counterpartyName: name, paidBySelf: true, keepSeparate: w == null);
+    final d = AiActionDraft(type: AiActionType.addTabCharge, amountMinor: amt, currency: amtCcy, category: 'Person Tab', memo: verb == 'lent' ? 'Loan to $name' : 'Paid $name', occurredAt: ref, walletId: w?.id, counterpartyId: res.contact?.id, counterpartyName: name, paidBySelf: true, keepSeparate: w == null);
     return AiConfirmProposal(message: 'Confirm 1-on-1 tab entry.', draft: d, preview: preview(d, l, p));
   }
 
   static AiProposal? _tryFlow(String raw, String lower, LedgerViewState l, PeopleState p, DateTime ref, AiPreviewFn preview) {
-    final ccy = l.currency, date = SearchEngine.parseDateQuery(raw, now: ref);
-    final work = date?.residualQuery ?? raw, amt = _firstAmt(work, ccy);
+    final date = SearchEngine.parseDateQuery(raw, now: ref, monthStartDay: l.monthStartDay, weekStartDay: l.weekStartDay);
+    final work = date?.residualQuery ?? raw, w = _wallet(work, l.accounts) ?? _primary(l.accounts);
+    final flowCcy = w?.currency ?? l.currency, amt = _firstAmt(work, flowCcy);
     if (amt == null || amt <= 0) return null;
     final isInc = RegExp(r'\b(received|earned|salary|income|freelance|bonus|deposit|deposited|got paid)\b').hasMatch(lower);
-    final w = _wallet(work, l.accounts) ?? _primary(l.accounts);
     var memo = work.replaceAll(RegExp(r'\b(spent|paid|bought|received|earned|got|on|for|from|in|into|via|using|rs\.?|pkr)\b', caseSensitive: false), ' ')
         .replaceAll(RegExp(r'[\d,]+(?:\.\d+)?'), ' ');
     if (w != null) memo = memo.replaceAll(RegExp(RegExp.escape(w.name), caseSensitive: false), ' ');
     final clean = _title(memo.replaceAll(RegExp(r'\s+'), ' ').trim());
     final cat = isInc ? (lower.contains('salary') ? 'Salary' : (lower.contains('freelance') ? 'Freelance' : 'Income')) : _inferCat(clean);
-    final d = AiActionDraft(type: isInc ? AiActionType.addIncome : AiActionType.addExpense, amountMinor: amt, currency: w?.currency ?? ccy, category: cat, memo: clean.isEmpty ? (isInc ? 'Income' : 'Expense') : clean, occurredAt: date != null ? date.start.add(const Duration(hours: 12)) : ref, walletId: w?.id);
+    final d = AiActionDraft(type: isInc ? AiActionType.addIncome : AiActionType.addExpense, amountMinor: amt, currency: flowCcy, category: cat, memo: clean.isEmpty ? (isInc ? 'Income' : 'Expense') : clean, occurredAt: date != null ? date.start.add(const Duration(hours: 12)) : ref, walletId: w?.id);
     return AiConfirmProposal(message: isInc ? 'Confirm income before adding.' : 'Confirm expense before adding.', draft: d, preview: preview(d, l, p));
   }
 

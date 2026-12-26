@@ -40,16 +40,21 @@ class _HomeScreenState extends State<HomeScreen> {
       (_filter.category != null ? 1 : 0) + (_filter.startDate != null || _filter.endDate != null ? 1 : 0) +
       (_filter.minMinor != null || _filter.maxMinor != null ? 1 : 0);
 
-  LedgerFilter _effectiveFilter(int monthStartDay) {
+  LedgerFilter _effectiveFilter(int monthStartDay, String weekStartDay) {
     if (_filter.startDate != null || _filter.endDate != null || _range == _HomeRange.all) return _filter;
     final now = DateTime.now();
     if (_range == _HomeRange.week) {
-      final today = DateTime(now.year, now.month, now.day), start = today.subtract(Duration(days: today.weekday - 1));
-      return _filter.copyWith(startDate: start, endDate: start.add(const Duration(days: 7)));
+      final wk = SearchEngine.weekBounds(now, weekStartDay: weekStartDay);
+      return _filter.copyWith(startDate: wk.start, endDate: wk.end);
     }
     final b = AiLocalResolver.cycleBounds(now, monthStartDay);
     return _filter.copyWith(startDate: b.thisStart, endDate: b.nextStart);
   }
+
+  void _selectRange(_HomeRange next) => setState(() {
+        _range = next;
+        _filter = _filter.copyWith(clearStartDate: true, clearEndDate: true);
+      });
 
   Future<void> _openFilter(LedgerViewState ledger) async {
     final next = await showFilterSheet(context, current: _filter, ledger: ledger);
@@ -67,7 +72,9 @@ class _HomeScreenState extends State<HomeScreen> {
           final res = SearchEngine.search(
             entries: mergedLedgerEntries(st, people.state), wallets: st.accounts,
             contacts: people.state.contacts, groups: people.state.groups,
-            budgets: st.budgets, subscriptions: st.subscriptions, filter: _effectiveFilter(st.monthStartDay),
+            budgets: st.budgets, subscriptions: st.subscriptions,
+            filter: _effectiveFilter(st.monthStartDay, st.weekStartDay),
+            monthStartDay: st.monthStartDay, weekStartDay: st.weekStartDay,
           );
           final groups = _groupByDay(res.entries);
           final walletById = {for (final w in st.accounts) w.id: w.name};
@@ -136,7 +143,7 @@ class _HomeScreenState extends State<HomeScreen> {
           Row(children: [
             const Expanded(child: Text('Total available', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: SaldoColors.inkMuted))),
             if (st.isSyncing || st.pendingSyncCount > 0)
-              Container(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4), decoration: BoxDecoration(color: SaldoColors.amberSoft, borderRadius: BorderRadius.circular(999)), child: Text(st.isSyncing ? 'Syncing' : '${st.pendingSyncCount} pending', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: SaldoColors.amber))),
+              Container(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4), decoration: BoxDecoration(color: SaldoColors.amberSoft, borderRadius: BorderRadius.circular(999)), child: Text(st.isSyncing ? 'Syncing' : '${st.pendingSyncCount} pending', style: SaldoText.numeral(const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: SaldoColors.amber)))),
           ]),
           const SizedBox(height: 8),
           Text(Money.formatCompactMinor(st.summary.availableMinor, currency: ccy), style: SaldoText.numeral(const TextStyle(fontSize: 34, fontWeight: FontWeight.w700, letterSpacing: -1.0, color: SaldoColors.ink))),
@@ -193,7 +200,7 @@ class _HomeScreenState extends State<HomeScreen> {
         const SizedBox(width: 12),
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(title, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: SaldoColors.ink)),
-          Text('${people.state.contacts.length} people · ${people.state.groups.length} groups', style: const TextStyle(fontSize: 12, color: SaldoColors.inkMuted)),
+          Text('${people.state.contacts.length} people · ${people.state.groups.length} groups', style: SaldoText.numeral(const TextStyle(fontSize: 12, color: SaldoColors.inkMuted))),
         ])),
         Text(Money.formatCompactMinor(net.abs(), currency: ccy), style: SaldoText.numeral(TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: color))),
         const SizedBox(width: 4), const Icon(Icons.chevron_right_rounded, size: 18, color: SaldoColors.inkWhisper),
@@ -205,9 +212,9 @@ class _HomeScreenState extends State<HomeScreen> {
     final count = _activeFilterCount();
     return Row(children: [
       Expanded(child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
-        saldoPill('This Month', active: _range == _HomeRange.month, darkActive: true, onTap: () => setState(() => _range = _HomeRange.month)), const SizedBox(width: 6),
-        saldoPill('This Week', active: _range == _HomeRange.week, darkActive: true, onTap: () => setState(() => _range = _HomeRange.week)), const SizedBox(width: 6),
-        saldoPill('All', active: _range == _HomeRange.all, darkActive: true, onTap: () => setState(() => _range = _HomeRange.all)),
+        saldoPill('This Month', active: _range == _HomeRange.month && _filter.startDate == null, darkActive: true, onTap: () => _selectRange(_HomeRange.month)), const SizedBox(width: 6),
+        saldoPill('This Week', active: _range == _HomeRange.week && _filter.startDate == null, darkActive: true, onTap: () => _selectRange(_HomeRange.week)), const SizedBox(width: 6),
+        saldoPill('All', active: _range == _HomeRange.all && _filter.startDate == null, darkActive: true, onTap: () => _selectRange(_HomeRange.all)),
       ]))),
       const SizedBox(width: 8),
       SaldoPressable(
@@ -229,6 +236,7 @@ class _HomeScreenState extends State<HomeScreen> {
       if (_filter.kind != EntryKindFilter.all) _filter.kind.name,
       if (_filter.walletId != null) st.accounts.where((w) => w.id == _filter.walletId).firstOrNull?.name ?? 'Wallet',
       if (_filter.category != null) _filter.category!,
+      if (_filter.startDate != null || _filter.endDate != null) 'Date range',
       if (_filter.minMinor != null || _filter.maxMinor != null) 'Amount',
     ];
     return Padding(
@@ -285,7 +293,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   static List<({String label, int netMinor, List<JournalEntry> items})> _groupByDay(List<JournalEntry> entries) {
-    final now = DateTime.now(), today = DateTime(now.year, now.month, now.day), yesterday = today.subtract(const Duration(days: 1));
+    final now = DateTime.now(), today = DateTime(now.year, now.month, now.day), yesterday = DateTime(now.year, now.month, now.day - 1);
     final map = <DateTime, List<JournalEntry>>{};
     for (final e in entries) { final l = e.occurredAt.toLocal(); (map[DateTime(l.year, l.month, l.day)] ??= []).add(e); }
     final keys = map.keys.toList()..sort((a, b) => b.compareTo(a));
@@ -293,7 +301,11 @@ class _HomeScreenState extends State<HomeScreen> {
       for (final d in keys)
         (
           label: d == today ? 'Today' : (d == yesterday ? 'Yesterday' : DateFormat(d.year == now.year ? 'MMM d' : 'MMM d, y').format(d)),
-          netMinor: map[d]!.fold(0, (sum, e) { final k = SearchEngine.classifyEntry(e), a = SearchEngine.primaryAmountMinor(e); return k == EntryKindFilter.income ? sum + a : (k == EntryKindFilter.expense ? sum - a : sum); }),
+          netMinor: map[d]!.fold(0, (sum, e) {
+            if (SearchEngine.classifyEntry(e) == EntryKindFilter.income) return sum + SearchEngine.primaryAmountMinor(e);
+            final exp = SearchEngine.expenseShareMinor(e);
+            return exp > 0 ? sum - exp : sum;
+          }),
           items: map[d]!,
         ),
     ];

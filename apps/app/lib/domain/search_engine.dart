@@ -103,9 +103,23 @@ abstract final class SearchEngine {
     return pos > 0 ? pos : e.postings.fold(0, (m, p) => p.amountMinor.abs() > m ? p.amountMinor.abs() : m);
   }
 
+  /// Returns the sum of personal expense legs in [e] (base minor units).
+  static int expenseShareMinor(JournalEntry e) => e.postings
+      .where((p) => p.accountClass == AccountClass.expense)
+      .fold(0, (s, p) => s + p.baseAmountMinor);
+
+  /// Half-open calendar week bounds `[start, end)` respecting [weekStartDay] without DST drift.
+  static ({DateTime start, DateTime end}) weekBounds(DateTime ref, {String weekStartDay = 'Monday'}) {
+    DateTime day(int y, int m, int d) => ref.isUtc ? DateTime.utc(y, m, d) : DateTime(y, m, d);
+    final isSunday = weekStartDay.trim().toLowerCase() == 'sunday';
+    final offset = isSunday ? (ref.weekday % 7) : (ref.weekday - 1);
+    final start = day(ref.year, ref.month, ref.day - offset);
+    return (start: start, end: day(start.year, start.month, start.day + 7));
+  }
+
   /// Extracts a natural date window `[start, end)` and strips it from [raw].
   static ({DateTime start, DateTime end, String label, String residualQuery})? parseDateQuery(
-    String raw, {DateTime? now,
+    String raw, {DateTime? now, int monthStartDay = 1, String weekStartDay = 'Monday',
   }) {
     final ref = now ?? DateTime.now();
     DateTime day(int y, int m, int d) => ref.isUtc ? DateTime.utc(y, m, d) : DateTime(y, m, d);
@@ -116,15 +130,18 @@ abstract final class SearchEngine {
     if (rel != null) {
       final phrase = rel.group(1)!.toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
       final today = day(ref.year, ref.month, ref.day);
-      final weekStart = today.subtract(Duration(days: today.weekday - 1));
-      final prevMonth = day(ref.year, ref.month - 1, 1);
+      final wk = weekBounds(ref, weekStartDay: weekStartDay);
+      final cycleDay = monthStartDay.clamp(1, 28);
+      final thisM = ref.day >= cycleDay ? day(ref.year, ref.month, cycleDay) : day(ref.year, ref.month - 1, cycleDay);
+      final nextM = day(thisM.year, thisM.month + 1, cycleDay);
+      final prevM = day(thisM.year, thisM.month - 1, cycleDay);
       return switch (phrase) {
         'today' => (start: today, end: day(ref.year, ref.month, ref.day + 1), label: 'Today', residualQuery: strip(rel)),
         'yesterday' => (start: day(ref.year, ref.month, ref.day - 1), end: today, label: 'Yesterday', residualQuery: strip(rel)),
-        'this week' => (start: weekStart, end: weekStart.add(const Duration(days: 7)), label: 'This week', residualQuery: strip(rel)),
-        'last week' => (start: weekStart.subtract(const Duration(days: 7)), end: weekStart, label: 'Last week', residualQuery: strip(rel)),
-        'this month' => (start: day(ref.year, ref.month, 1), end: day(ref.year, ref.month + 1, 1), label: '${_months[ref.month - 1]} ${ref.year}', residualQuery: strip(rel)),
-        _ => (start: prevMonth, end: day(ref.year, ref.month, 1), label: '${_months[prevMonth.month - 1]} ${prevMonth.year}', residualQuery: strip(rel)),
+        'this week' => (start: wk.start, end: wk.end, label: 'This week', residualQuery: strip(rel)),
+        'last week' => (start: day(wk.start.year, wk.start.month, wk.start.day - 7), end: wk.start, label: 'Last week', residualQuery: strip(rel)),
+        'this month' => (start: thisM, end: nextM, label: '${_months[thisM.month - 1]} ${thisM.year}', residualQuery: strip(rel)),
+        _ => (start: prevM, end: thisM, label: '${_months[prevM.month - 1]} ${prevM.year}', residualQuery: strip(rel)),
       };
     }
 
@@ -140,7 +157,7 @@ abstract final class SearchEngine {
     required List<JournalEntry> entries, required List<LedgerAccount> wallets,
     required List<Counterparty> contacts, required List<SharedGroup> groups,
     required List<BudgetLimit> budgets, required List<RecurringPlan> subscriptions,
-    required LedgerFilter filter, DateTime? now,
+    required LedgerFilter filter, DateTime? now, int monthStartDay = 1, String weekStartDay = 'Monday',
   }) {
     final ccy = wallets.isNotEmpty ? wallets.first.currency : 'PKR';
     var residual = filter.query.trim();
@@ -149,13 +166,15 @@ abstract final class SearchEngine {
     var endExclusive = false;
 
     if (effStart == null && effEnd == null && residual.isNotEmpty) {
-      final parsed = parseDateQuery(residual, now: now);
+      final parsed = parseDateQuery(residual, now: now, monthStartDay: monthStartDay, weekStartDay: weekStartDay);
       if (parsed != null) {
         effStart = parsed.start; effEnd = parsed.end; monthLabel = parsed.label;
         residual = parsed.residualQuery; endExclusive = true;
       }
     } else if (effEnd != null && effEnd.hour == 0 && effEnd.minute == 0 && effEnd.second == 0 && effEnd.millisecond == 0) {
-      if (effStart != null && effStart == effEnd) effEnd = effEnd.add(const Duration(days: 1));
+      if (effStart != null && effStart == effEnd) {
+        effEnd = effEnd.isUtc ? DateTime.utc(effEnd.year, effEnd.month, effEnd.day + 1) : DateTime(effEnd.year, effEnd.month, effEnd.day + 1);
+      }
       endExclusive = true;
     }
 

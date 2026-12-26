@@ -67,8 +67,8 @@ abstract final class AccountingEngine {
     String? groupId, String? sharedTabId, String? createdByUid,
   }) {
     _requirePositive(amountMinor);
-    final hasWallet = walletId != null && walletId.isNotEmpty;
-    final hasPerson = paidByCounterpartyId != null && paidByCounterpartyId.isNotEmpty;
+    final hasWallet = walletId != null && walletId.trim().isNotEmpty;
+    final hasPerson = paidByCounterpartyId != null && paidByCounterpartyId.trim().isNotEmpty;
     if (hasWallet == hasPerson) {
       throw ArgumentError(
         hasWallet
@@ -98,6 +98,7 @@ abstract final class AccountingEngine {
     String? baseCurrency, double? fxRate, String? createdByUid,
   }) {
     _requirePositive(amountMinor);
+    if (walletId.trim().isEmpty) throw ArgumentError('Choose a wallet first.');
     final conv = resolveBase(amountMinor, currency, baseCurrency: baseCurrency, fxRate: fxRate);
     return _entry(
       id: id, occurredAt: occurredAt, memo: memo, category: category, createdByUid: createdByUid,
@@ -117,6 +118,7 @@ abstract final class AccountingEngine {
     String? baseCurrency, double? fxRate, String? createdByUid,
   }) {
     _requirePositive(amountMinor);
+    if (fromWalletId.trim().isEmpty || toWalletId.trim().isEmpty) throw ArgumentError('Choose a wallet first.');
     if (fromWalletId == toWalletId) {
       throw ArgumentError('Choose two different wallets to transfer between.');
     }

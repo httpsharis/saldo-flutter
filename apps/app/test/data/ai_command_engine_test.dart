@@ -661,4 +661,263 @@ void main() {
       expect(fallbackRes.draft.walletId, 'w_cash');
     });
   });
+
+  group('Task 5 hardening regressions', () {
+    test('split and tab undo via people.voidPeopleEntry reverses BOTH wallet cash and PeopleController balances cleanly', () async {
+      final env = await _seedControllers();
+      addTearDown(() {
+        env.gateway.dispose();
+        env.ledger.dispose();
+        env.people.dispose();
+      });
+      final engine = AiCommandEngine(apiKey: '');
+      final meezanBefore = env.ledger.state.accounts.firstWhere((a) => a.id == 'w_meezan').balanceMinor;
+
+      // 1. Wallet-funded split + Undo reverses BOTH Meezan cash AND groupNetBalancesMinor.
+      final splitProp = await engine.analyze(
+        prompt: 'split 3000 dinner with Ali and Sara',
+        ledger: env.ledger.state,
+        people: env.people.state,
+        now: now,
+      ) as AiConfirmProposal;
+      final splitRes = await engine.executeConfirmed(draft: splitProp.draft, ledger: env.ledger, people: env.people);
+      expect(env.ledger.state.accounts.firstWhere((a) => a.id == 'w_meezan').balanceMinor, meezanBefore - 300000);
+      expect(env.people.groupNetBalancesMinor('g_friends'), {'self': 200000, 'c_ali': -100000, 'c_sara': -100000});
+
+      await splitRes.undo!();
+      expect(env.ledger.state.accounts.firstWhere((a) => a.id == 'w_meezan').balanceMinor, meezanBefore);
+      expect(env.people.groupNetBalancesMinor('g_friends'), isEmpty);
+
+      // 2. Wallet-funded 1-on-1 tab charge + Undo reverses BOTH wallet AND contact balance.
+      final tabProp = await engine.analyze(
+        prompt: 'lent 500 to Ali from Meezan',
+        ledger: env.ledger.state,
+        people: env.people.state,
+        now: now,
+      ) as AiConfirmProposal;
+      final tabRes = await engine.executeConfirmed(draft: tabProp.draft, ledger: env.ledger, people: env.people);
+      expect(env.ledger.state.accounts.firstWhere((a) => a.id == 'w_meezan').balanceMinor, meezanBefore - 50000);
+      expect(env.people.tabBalanceMinor('c_ali'), 50000);
+
+      await tabRes.undo!();
+      expect(env.ledger.state.accounts.firstWhere((a) => a.id == 'w_meezan').balanceMinor, meezanBefore);
+      expect(env.people.tabBalanceMinor('c_ali'), 0);
+
+      // 3. Outside-wallet split + Undo reverses groupNetBalancesMinor with zero ghost balance.
+      final outsideSplit = await engine.analyze(
+        prompt: 'split 3000 dinner with Ali and Sara, Ali paid',
+        ledger: env.ledger.state,
+        people: env.people.state,
+        now: now,
+      ) as AiConfirmProposal;
+      final outRes = await engine.executeConfirmed(draft: outsideSplit.draft, ledger: env.ledger, people: env.people);
+      expect(env.people.groupNetBalancesMinor('g_friends'), isNotEmpty);
+      await outRes.undo!();
+      expect(env.people.groupNetBalancesMinor('g_friends'), isEmpty);
+    });
+
+    test('AiPreviewBuilder warns on empty wallets and rejects editing splits/tabs', () async {
+      final env = await _seedControllers();
+      addTearDown(() {
+        env.gateway.dispose();
+        env.ledger.dispose();
+        env.people.dispose();
+      });
+      final emptyLedger = env.ledger.state.copyWith(accounts: const []);
+      final expPreview = AiCommandEngine.buildPreview(
+        AiActionDraft(type: AiActionType.addExpense, amountMinor: 50000, currency: 'PKR', occurredAt: now, category: 'Food', memo: 'Tea'),
+        emptyLedger,
+        env.people.state,
+      );
+      expect(expPreview.warning, contains('Add a wallet first'));
+
+      final incPreview = AiCommandEngine.buildPreview(
+        AiActionDraft(type: AiActionType.addIncome, amountMinor: 50000, currency: 'PKR', occurredAt: now, category: 'Salary', memo: 'Bonus'),
+        emptyLedger,
+        env.people.state,
+      );
+      expect(incPreview.warning, contains('Add a wallet first'));
+
+      final trfPreview = AiCommandEngine.buildPreview(
+        AiActionDraft(type: AiActionType.transfer, amountMinor: 50000, currency: 'PKR', occurredAt: now, memo: 'Move'),
+        emptyLedger,
+        env.people.state,
+      );
+      expect(trfPreview.warning, contains('Add a wallet first'));
+
+      // Split entry cannot be edited directly.
+      final splitEntry = await env.people.addGroupBill(
+        groupId: 'g_friends',
+        selfId: 'self',
+        paidByMemberId: 'self',
+        totalMinor: 300000,
+        currency: 'PKR',
+        category: 'Food',
+        memo: 'Group Dinner',
+        participantIds: const ['self', 'c_ali', 'c_sara'],
+        mode: SplitMode.equal,
+        walletId: 'w_meezan',
+        occurredAt: now,
+      );
+      final editSplitPreview = AiCommandEngine.buildPreview(
+        AiActionDraft(type: AiActionType.editEntry, amountMinor: 250000, currency: 'PKR', occurredAt: now, targetEntryId: splitEntry.id),
+        env.ledger.state,
+        env.people.state,
+      );
+      expect(editSplitPreview.warning, contains('Splits and person tabs'));
+
+      final engine = AiCommandEngine(apiKey: '');
+      final ans = await engine.analyze(
+        prompt: 'change Group Dinner to 2500',
+        ledger: env.ledger.state,
+        people: env.people.state,
+        now: now,
+      );
+      expect(ans, isA<AiAnswerProposal>());
+      expect((ans as AiAnswerProposal).message, contains('Splits and person tabs'));
+
+      await expectLater(
+        engine.executeConfirmed(
+          draft: AiActionDraft(type: AiActionType.editEntry, amountMinor: 250000, currency: 'PKR', occurredAt: now, targetEntryId: splitEntry.id),
+          ledger: env.ledger,
+          people: env.people,
+        ),
+        throwsStateError,
+      );
+    });
+
+    test('live Gemini preserves accountClass liability, explicit counterpartyId beats name, and unknown payer Sara is never misattributed to Ali', () async {
+      final env = await _seedControllers();
+      addTearDown(() {
+        env.gateway.dispose();
+        env.ledger.dispose();
+        env.people.dispose();
+      });
+
+      // 1. Live Gemini accountClass: 'liability' preserved.
+      final cardClient = MockClient((_) async => http.Response(
+            jsonEncode({
+              'candidates': [
+                {
+                  'content': {
+                    'parts': [
+                      {
+                        'text': jsonEncode({
+                          'kind': 'confirm',
+                          'message': 'Confirm credit card wallet.',
+                          'draft': {
+                            'type': 'upsertWallet',
+                            'amountMinor': 0,
+                            'currency': 'PKR',
+                            'memo': 'Visa Platinum',
+                            'accountClass': 'liability',
+                          },
+                        }),
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+            200,
+          ));
+      final cardEngine = AiCommandEngine(httpClient: cardClient, apiKey: 'test-key');
+      final cardProp = await cardEngine.analyze(
+        prompt: 'add card Visa Platinum',
+        ledger: env.ledger.state,
+        people: env.people.state,
+        now: now,
+      ) as AiConfirmProposal;
+      expect(cardProp.draft.accountClass, AccountClass.liability);
+      await cardEngine.executeConfirmed(draft: cardProp.draft, ledger: env.ledger, people: env.people);
+      expect(env.ledger.state.accounts.firstWhere((a) => a.name == 'Visa Platinum').accountClass, AccountClass.liability);
+
+      // 2. Explicit counterpartyId takes precedence over name match even with duplicate names.
+      await env.people.addContact(id: 'c_ali_2', name: 'Ali');
+      final engine = AiCommandEngine(apiKey: '');
+      await engine.executeConfirmed(
+        draft: AiActionDraft(
+          type: AiActionType.addTabCharge,
+          amountMinor: 40000,
+          currency: 'PKR',
+          occurredAt: now,
+          counterpartyId: 'c_ali_2',
+          counterpartyName: 'Ali',
+          paidBySelf: true,
+          keepSeparate: true,
+          memo: 'Tickets',
+        ),
+        ledger: env.ledger,
+        people: env.people,
+      );
+      expect(env.people.tabBalanceMinor('c_ali_2'), 40000);
+      expect(env.people.tabBalanceMinor('c_ali'), 0);
+
+      // 3. Unknown payer "Sara paid" when Sara is NOT an existing contact never falls back to Ali.
+      final onlyAliPeople = env.people.state.copyWith(
+        contacts: const [Counterparty(id: 'c_ali', name: 'Ali')],
+        groups: const [],
+      );
+      final saraPaid = await engine.analyze(
+        prompt: 'split 3000 dinner with Ali, Sara paid',
+        ledger: env.ledger.state,
+        people: onlyAliPeople,
+        now: now,
+      ) as AiConfirmProposal;
+      expect(saraPaid.draft.paidBySelf, isFalse);
+      expect(saraPaid.draft.paidById, 'new:sara');
+      expect(saraPaid.draft.participantIds, containsAll(['self', 'c_ali', 'new:sara']));
+      expect(saraPaid.draft.participantNames['new:sara'], 'Sara');
+      expect(saraPaid.preview.lines.any((l) => l.label == 'Paid by' && l.value == 'Sara'), isTrue);
+    });
+
+    test('foreign-currency JPY wallet uses target wallet minor scale and spending queries include split expense shares', () async {
+      final env = await _seedControllers();
+      addTearDown(() {
+        env.gateway.dispose();
+        env.ledger.dispose();
+        env.people.dispose();
+      });
+      await env.ledger.upsertAccount(const LedgerAccount(
+        id: 'w_jpy',
+        name: 'Tokyo Yen',
+        accountClass: AccountClass.asset,
+        currency: 'JPY',
+        balanceMinor: 10000,
+      ));
+      final engine = AiCommandEngine(apiKey: '');
+
+      final jpyProp = await engine.analyze(
+        prompt: 'spent 500 on ramen from Tokyo Yen',
+        ledger: env.ledger.state,
+        people: env.people.state,
+        now: now,
+      ) as AiConfirmProposal;
+      expect(jpyProp.draft.currency, 'JPY');
+      expect(jpyProp.draft.amountMinor, 500);
+
+      // Add a 3-way 3,000 PKR Food split (personal expense share = 1,000 PKR = 100,000 minor).
+      await env.people.addGroupBill(
+        groupId: 'g_friends',
+        selfId: 'self',
+        paidByMemberId: 'self',
+        totalMinor: 300000,
+        currency: 'PKR',
+        category: 'Food',
+        memo: 'Split Biryani',
+        participantIds: const ['self', 'c_ali', 'c_sara'],
+        mode: SplitMode.equal,
+        walletId: 'w_meezan',
+        occurredAt: now,
+      );
+      // This month Food spend = 300 (Coffee) + 1,000 (Split Biryani share) = 1,300 PKR.
+      final foodSpend = await engine.analyze(
+        prompt: 'how much did I spend on food this month',
+        ledger: env.ledger.state,
+        people: env.people.state,
+        now: now,
+      ) as AiAnswerProposal;
+      expect(foodSpend.message, contains('1,300'));
+    });
+  });
 }

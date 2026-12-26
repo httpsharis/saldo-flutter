@@ -26,10 +26,12 @@ abstract final class AiPreviewBuilder {
     switch (draft.type) {
       case AiActionType.addExpense:
         final w = wallet(draft.walletId) ?? primary;
-        final warn = check(() => AccountingEngine.buildExpense(
-          id: 'p', amountMinor: draft.amountMinor, currency: ccy, category: draft.category,
-          memo: draft.memo, occurredAt: draft.occurredAt, walletId: w?.id, fundingClass: w?.accountClass ?? AccountClass.asset,
-        ));
+        final warn = w == null
+            ? 'Add a wallet first before recording this.'
+            : check(() => AccountingEngine.buildExpense(
+                id: 'p', amountMinor: draft.amountMinor, currency: ccy, category: draft.category,
+                memo: draft.memo, occurredAt: draft.occurredAt, walletId: w.id, fundingClass: w.accountClass,
+              ));
         return AiImpactPreview(
           headline: 'Add ${draft.category} expense', summary: '${fmt(draft.amountMinor)} from ${w?.name ?? 'wallet'}',
           touchesWallet: w != null, warning: warn,
@@ -43,10 +45,12 @@ abstract final class AiPreviewBuilder {
 
       case AiActionType.addIncome:
         final w = wallet(draft.walletId) ?? primary;
-        final warn = check(() => AccountingEngine.buildIncome(
-          id: 'p', amountMinor: draft.amountMinor, currency: ccy, category: draft.category,
-          memo: draft.memo, occurredAt: draft.occurredAt, walletId: w?.id ?? '', targetClass: w?.accountClass ?? AccountClass.asset,
-        ));
+        final warn = w == null
+            ? 'Add a wallet first before recording this.'
+            : check(() => AccountingEngine.buildIncome(
+                id: 'p', amountMinor: draft.amountMinor, currency: ccy, category: draft.category,
+                memo: draft.memo, occurredAt: draft.occurredAt, walletId: w.id, targetClass: w.accountClass,
+              ));
         return AiImpactPreview(
           headline: 'Add ${draft.category} income', summary: '+${fmt(draft.amountMinor)} into ${w?.name ?? 'wallet'}',
           touchesWallet: w != null, warning: warn,
@@ -59,11 +63,13 @@ abstract final class AiPreviewBuilder {
 
       case AiActionType.transfer:
         final fromW = wallet(draft.walletId), toW = wallet(draft.toWalletId);
-        final warn = check(() => AccountingEngine.buildTransfer(
-          id: 'p', amountMinor: draft.amountMinor, currency: ccy, fromWalletId: fromW?.id ?? '',
-          toWalletId: toW?.id ?? '', memo: draft.memo, occurredAt: draft.occurredAt,
-          fromClass: fromW?.accountClass ?? AccountClass.asset, toClass: toW?.accountClass ?? AccountClass.asset,
-        ));
+        final warn = ledger.accounts.isEmpty
+            ? 'Add a wallet first before recording this.'
+            : check(() => AccountingEngine.buildTransfer(
+                id: 'p', amountMinor: draft.amountMinor, currency: ccy, fromWalletId: fromW?.id ?? '',
+                toWalletId: toW?.id ?? '', memo: draft.memo, occurredAt: draft.occurredAt,
+                fromClass: fromW?.accountClass ?? AccountClass.asset, toClass: toW?.accountClass ?? AccountClass.asset,
+              ));
         return AiImpactPreview(
           headline: 'Transfer between wallets', summary: '${fmt(draft.amountMinor)} from ${fromW?.name ?? '?'} to ${toW?.name ?? '?'}',
           touchesWallet: true, warning: warn,
@@ -103,6 +109,9 @@ abstract final class AiPreviewBuilder {
         Map<String, int> shares = const {};
         final warn = check(() {
           shares = SplitEngine.allocate(totalMinor: draft.amountMinor, participantIds: ids, mode: draft.splitMode, weightsOrValues: draft.splitWeights);
+          if (draft.paidBySelf && !draft.keepSeparate && w == null) {
+            throw ArgumentError('Add a wallet first before recording this.');
+          }
           if (w != null) {
             SplitEngine.buildGroupBill(
               id: 'p', groupId: draft.groupId ?? 'new', totalMinor: draft.amountMinor, currency: ccy,
@@ -167,8 +176,13 @@ abstract final class AiPreviewBuilder {
 
       case AiActionType.editEntry:
         final orig = AiLocalResolver.activeEntries(ledger, people).where((e) => e.id == draft.targetEntryId).firstOrNull;
+        final origKind = orig == null ? null : SearchEngine.classifyEntry(orig);
         final origAmt = orig == null ? 0 : SearchEngine.primaryAmountMinor(orig);
-        final warn = orig == null ? 'Could not find that transaction.' : (draft.amountMinor <= 0 ? 'Amount must be greater than zero.' : null);
+        final warn = orig == null
+            ? 'Could not find that transaction.'
+            : (origKind == EntryKindFilter.split || origKind == EntryKindFilter.tab)
+                ? 'Splits and person tabs cannot be edited directly—undo and add a new one instead.'
+                : (draft.amountMinor <= 0 ? 'Amount must be greater than zero.' : null);
         return AiImpactPreview(
           headline: 'Update transaction', summary: 'Change "${orig?.memo ?? draft.memo}" from ${fmt(origAmt)} to ${fmt(draft.amountMinor)}',
           touchesWallet: true, warning: warn,

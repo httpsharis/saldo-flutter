@@ -280,5 +280,72 @@ void main() {
       final cleared = populated.copyWith(query: '', clearWallet: true, kind: EntryKindFilter.all);
       expect(cleared.isEmpty, isTrue);
     });
+
+    test('expenseShareMinor extracts personal expense share including splits and ignores transfers/tabs', () {
+      expect(SearchEngine.expenseShareMinor(expTodayCoffee), 45000);
+      expect(SearchEngine.expenseShareMinor(splitDinner), 100000);
+      expect(SearchEngine.expenseShareMinor(incSalary), 0);
+      expect(SearchEngine.expenseShareMinor(trfBankToCash), 0);
+      expect(SearchEngine.expenseShareMinor(tabAliLunch), 0);
+    });
+
+    test('parseDateQuery respects monthStartDay and weekStartDay (Sunday vs Monday)', () {
+      // 2026-03-15 is a Sunday.
+      final monWeek = SearchEngine.parseDateQuery('this week', now: now, weekStartDay: 'Monday');
+      expect(monWeek!.start, DateTime.utc(2026, 3, 9));
+      expect(monWeek.end, DateTime.utc(2026, 3, 16));
+
+      final sunWeek = SearchEngine.parseDateQuery('this week', now: now, weekStartDay: 'Sunday');
+      expect(sunWeek!.start, DateTime.utc(2026, 3, 15));
+      expect(sunWeek.end, DateTime.utc(2026, 3, 22));
+
+      // With monthStartDay = 20, March 15 is inside the Feb 20 -> Mar 20 cycle.
+      final cycleThis = SearchEngine.parseDateQuery('this month', now: now, monthStartDay: 20);
+      expect(cycleThis!.start, DateTime.utc(2026, 2, 20));
+      expect(cycleThis.end, DateTime.utc(2026, 3, 20));
+
+      final cycleLast = SearchEngine.parseDateQuery('last month', now: now, monthStartDay: 20);
+      expect(cycleLast!.start, DateTime.utc(2026, 1, 20));
+      expect(cycleLast.end, DateTime.utc(2026, 2, 20));
+    });
+
+    test('AccountingEngine guards empty walletId on buildIncome and buildTransfer', () {
+      expect(
+        () => AccountingEngine.buildIncome(
+          id: 'inc_bad',
+          amountMinor: 1000,
+          currency: 'PKR',
+          category: 'Salary',
+          memo: 'Pay',
+          occurredAt: now,
+          walletId: '   ',
+        ),
+        throwsArgumentError,
+      );
+      expect(
+        () => AccountingEngine.buildTransfer(
+          id: 'trf_bad',
+          amountMinor: 1000,
+          currency: 'PKR',
+          fromWalletId: '',
+          toWalletId: 'w_cash',
+          memo: 'Move',
+          occurredAt: now,
+        ),
+        throwsArgumentError,
+      );
+      expect(
+        () => AccountingEngine.buildTransfer(
+          id: 'trf_bad2',
+          amountMinor: 1000,
+          currency: 'PKR',
+          fromWalletId: 'w_cash',
+          toWalletId: ' ',
+          memo: 'Move',
+          occurredAt: now,
+        ),
+        throwsArgumentError,
+      );
+    });
   });
 }

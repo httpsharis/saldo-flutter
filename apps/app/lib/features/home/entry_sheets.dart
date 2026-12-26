@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 
 import '../../core/money.dart';
 import '../../core/theme.dart';
+import '../../data/ai_local_resolver.dart';
 import '../../domain/models.dart';
 import '../../domain/search_engine.dart';
 import '../../state/app_scope.dart';
@@ -29,7 +30,7 @@ IconData categoryIcon(String category) => switch (category.trim().toLowerCase())
     };
 
 /// Reusable tactile editorial pill with >=44px touch target via [SaldoPressable].
-Widget saldoPill(String label, {required bool active, required VoidCallback onTap, IconData? icon, bool darkActive = false}) {
+Widget saldoPill(String label, {required bool active, required VoidCallback? onTap, IconData? icon, bool darkActive = false}) {
   final bg = active ? (darkActive ? SaldoColors.ink : SaldoColors.emeraldSoft) : SaldoColors.surfaceMuted;
   final fg = active ? (darkActive ? SaldoColors.surface : SaldoColors.emerald) : SaldoColors.ink;
   return SaldoPressable(
@@ -77,12 +78,12 @@ class _FilterSheetBodyState extends State<_FilterSheetBody> {
   late final _minCtrl = TextEditingController(text: _minorText(widget.current.minMinor));
   late final _maxCtrl = TextEditingController(text: _minorText(widget.current.maxMinor));
 
-  String _minorText(int? m) => m == null ? '' : (m / Money.minorScale(widget.ledger.currency)).toStringAsFixed(0);
+  String _minorText(int? m) => m == null ? '' : Money.formatEditable(m, currency: widget.ledger.currency);
   String _inferPreset(LedgerFilter f) {
     if (f.startDate == null && f.endDate == null) return 'All time';
-    final now = DateTime.now();
-    if (f.startDate?.month == now.month && f.startDate?.day == 1) return 'This month';
-    if (f.startDate?.month == DateTime(now.year, now.month - 1, 1).month) return 'Last month';
+    final now = DateTime.now(), b = AiLocalResolver.cycleBounds(now, widget.ledger.monthStartDay);
+    if (f.startDate == b.thisStart && f.endDate == b.nextStart) return 'This month';
+    if (f.startDate == b.lastStart && f.endDate == b.thisStart) return 'Last month';
     return 'This week';
   }
 
@@ -90,13 +91,14 @@ class _FilterSheetBodyState extends State<_FilterSheetBody> {
   void dispose() { _minCtrl.dispose(); _maxCtrl.dispose(); super.dispose(); }
 
   void _applyDatePreset(String label) {
-    final now = DateTime.now(), today = DateTime(now.year, now.month, now.day), weekStart = today.subtract(Duration(days: today.weekday - 1));
+    final now = DateTime.now(), b = AiLocalResolver.cycleBounds(now, widget.ledger.monthStartDay);
+    final wk = SearchEngine.weekBounds(now, weekStartDay: widget.ledger.weekStartDay);
     setState(() {
       _datePreset = label;
       _draft = switch (label) {
-        'This week' => _draft.copyWith(startDate: weekStart, endDate: weekStart.add(const Duration(days: 7))),
-        'This month' => _draft.copyWith(startDate: DateTime(now.year, now.month, 1), endDate: DateTime(now.year, now.month + 1, 1)),
-        'Last month' => _draft.copyWith(startDate: DateTime(now.year, now.month - 1, 1), endDate: DateTime(now.year, now.month, 1)),
+        'This week' => _draft.copyWith(startDate: wk.start, endDate: wk.end),
+        'This month' => _draft.copyWith(startDate: b.thisStart, endDate: b.nextStart),
+        'Last month' => _draft.copyWith(startDate: b.lastStart, endDate: b.thisStart),
         _ => _draft.copyWith(clearStartDate: true, clearEndDate: true),
       };
     });
@@ -156,8 +158,7 @@ class _EntryDetailBodyState extends State<_EntryDetailBody> {
   void initState() {
     super.initState();
     final ccy = widget.entry.postings.isNotEmpty ? widget.entry.postings.first.currency : 'PKR';
-    final amt = SearchEngine.primaryAmountMinor(widget.entry), scale = Money.minorScale(ccy);
-    _amtCtrl = TextEditingController(text: amt % scale == 0 ? (amt ~/ scale).toString() : (amt / scale).toStringAsFixed(Money.minorUnits(ccy)));
+    _amtCtrl = TextEditingController(text: Money.formatEditable(SearchEngine.primaryAmountMinor(widget.entry), currency: ccy));
     _memoCtrl = TextEditingController(text: widget.entry.memo);
   }
 
@@ -165,32 +166,36 @@ class _EntryDetailBodyState extends State<_EntryDetailBody> {
   void dispose() { _amtCtrl.dispose(); _memoCtrl.dispose(); super.dispose(); }
 
   Future<void> _saveEdit() async {
+    if (_busy) return;
     final ledger = AppScope.ledgerOf(context), ccy = widget.entry.postings.isNotEmpty ? widget.entry.postings.first.currency : ledger.state.currency;
     final parsed = Money.parseToMinor(_amtCtrl.text, currency: ccy);
     if (parsed == null || parsed <= 0) { setState(() => _error = 'Enter a valid amount above zero.'); return; }
+    final kind = SearchEngine.classifyEntry(widget.entry), wIds = {for (final w in ledger.state.accounts) w.id};
+    final primaryId = ledger.state.accounts.where((w) => w.isPrimary).firstOrNull?.id ?? ledger.state.accounts.firstOrNull?.id ?? '';
+    final wId = widget.entry.postings.where((p) => wIds.contains(p.accountId)).map((p) => p.accountId).firstOrNull ?? primaryId;
+    final fromId = kind == EntryKindFilter.transfer ? (widget.entry.postings.where((p) => p.amountMinor < 0).firstOrNull?.accountId ?? primaryId) : '';
+    final toId = kind == EntryKindFilter.transfer ? (widget.entry.postings.where((p) => p.amountMinor > 0).firstOrNull?.accountId ?? '') : '';
+    if (kind == EntryKindFilter.transfer && (fromId.isEmpty || toId.isEmpty || fromId == toId)) { setState(() => _error = 'Choose two different wallets for this transfer.'); return; }
+    if (kind != EntryKindFilter.transfer && wId.isEmpty) { setState(() => _error = 'Add a wallet first before saving.'); return; }
     setState(() { _busy = true; _error = null; });
     try {
-      final kind = SearchEngine.classifyEntry(widget.entry), wIds = {for (final w in ledger.state.accounts) w.id};
-      final primaryId = ledger.state.accounts.where((w) => w.isPrimary).firstOrNull?.id ?? ledger.state.accounts.firstOrNull?.id ?? '';
-      final wId = widget.entry.postings.where((p) => wIds.contains(p.accountId)).map((p) => p.accountId).firstOrNull ?? primaryId;
       await ledger.voidEntry(widget.entry.id);
-      if (kind == EntryKindFilter.income) {
-        await ledger.addIncome(amountMinor: parsed, category: _category, memo: _memoCtrl.text.trim(), walletId: wId, currency: ccy, occurredAt: widget.entry.occurredAt);
-      } else if (kind == EntryKindFilter.transfer) {
-        final fromId = widget.entry.postings.where((p) => p.amountMinor < 0).firstOrNull?.accountId ?? primaryId;
-        final toId = widget.entry.postings.where((p) => p.amountMinor > 0).firstOrNull?.accountId ?? primaryId;
-        await ledger.addTransfer(amountMinor: parsed, fromWalletId: fromId, toWalletId: toId, memo: _memoCtrl.text.trim(), currency: ccy, occurredAt: widget.entry.occurredAt);
-      } else {
-        await ledger.addExpense(amountMinor: parsed, category: _category, memo: _memoCtrl.text.trim(), walletId: wId, currency: ccy, occurredAt: widget.entry.occurredAt);
-      }
+      if (kind == EntryKindFilter.income) { await ledger.addIncome(amountMinor: parsed, category: _category, memo: _memoCtrl.text.trim(), walletId: wId, currency: ccy, occurredAt: widget.entry.occurredAt); }
+      else if (kind == EntryKindFilter.transfer) { await ledger.addTransfer(amountMinor: parsed, fromWalletId: fromId, toWalletId: toId, memo: _memoCtrl.text.trim(), currency: ccy, occurredAt: widget.entry.occurredAt); }
+      else { await ledger.addExpense(amountMinor: parsed, category: _category, memo: _memoCtrl.text.trim(), walletId: wId, currency: ccy, occurredAt: widget.entry.occurredAt); }
       if (mounted) Navigator.of(context).pop();
     } catch (e) { if (mounted) setState(() { _busy = false; _error = e.toString(); }); }
   }
 
   Future<void> _deleteEntry() async {
+    if (_busy) return;
+    final ledger = AppScope.ledgerOf(context), people = AppScope.peopleOf(context), kind = SearchEngine.classifyEntry(widget.entry);
+    final inPeople = kind == EntryKindFilter.split || kind == EntryKindFilter.tab || people.state.tabEntries.any((e) => e.id == widget.entry.id) || people.state.groupEntries.any((e) => e.id == widget.entry.id);
     setState(() { _busy = true; _error = null; });
-    try { await AppScope.ledgerOf(context).voidEntry(widget.entry.id); if (mounted) Navigator.of(context).pop(); }
-    catch (e) { if (mounted) setState(() { _busy = false; _error = e.toString(); }); }
+    try {
+      if (inPeople) { await people.voidPeopleEntry(widget.entry.id); } else { await ledger.voidEntry(widget.entry.id); }
+      if (mounted) Navigator.of(context).pop();
+    } catch (e) { if (mounted) setState(() { _busy = false; _error = e.toString(); }); }
   }
 
   @override
@@ -199,6 +204,7 @@ class _EntryDetailBodyState extends State<_EntryDetailBody> {
     final kind = SearchEngine.classifyEntry(e), amt = SearchEngine.primaryAmountMinor(e);
     final ccy = e.postings.isNotEmpty ? e.postings.first.currency : ledger.state.currency;
     final inLedger = ledger.state.entries.any((x) => x.id == e.id);
+    final inPeople = people.state.tabEntries.any((x) => x.id == e.id) || people.state.groupEntries.any((x) => x.id == e.id);
     final editable = inLedger && (kind == EntryKindFilter.expense || kind == EntryKindFilter.income || kind == EntryKindFilter.transfer);
     final wMap = {for (final w in ledger.state.accounts) w.id: w.name}, cMap = {for (final c in people.state.contacts) c.id: c.name};
     final wallets = [for (final p in e.postings) if (wMap.containsKey(p.accountId)) '${wMap[p.accountId]} (${Money.formatCompactMinor(p.amountMinor, currency: p.currency, signed: true)})'];
@@ -249,13 +255,11 @@ class _EntryDetailBodyState extends State<_EntryDetailBody> {
               Expanded(child: FilledButton(style: FilledButton.styleFrom(backgroundColor: SaldoColors.terracotta), onPressed: _busy ? null : _deleteEntry, child: const Text('Delete'))),
             ]),
           ]))
-        else if (inLedger)
+        else if (inLedger || inPeople)
           Row(children: [
             if (editable) ...[Expanded(child: OutlinedButton(onPressed: () => setState(() => _editing = true), child: const Text('Edit'))), const SizedBox(width: 12)],
             Expanded(child: OutlinedButton(style: OutlinedButton.styleFrom(foregroundColor: SaldoColors.terracotta), onPressed: () => setState(() => _confirmDelete = true), child: const Text('Delete'))),
           ])
-        else
-          const Text('Recorded outside personal wallets. Manage it from the People tab.', style: TextStyle(fontSize: 13, color: SaldoColors.inkMuted)),
       ],
     ]);
   }
@@ -285,18 +289,25 @@ class _WalletFormBodyState extends State<_WalletFormBody> {
   void dispose() { _nameCtrl.dispose(); _balCtrl.dispose(); super.dispose(); }
 
   Future<void> _save() async {
+    if (_saving) return;
     final ledger = AppScope.ledgerOf(context), name = _nameCtrl.text.trim();
     if (name.isEmpty) { setState(() => _error = 'Enter a wallet name.'); return; }
-    final ccy = widget.existing?.currency ?? ledger.state.currency;
-    var balMinor = widget.existing?.balanceMinor ?? 0;
-    if (widget.existing == null && _balCtrl.text.trim().isNotEmpty) {
+    final fresh = widget.existing == null ? null : (ledger.state.accounts.where((a) => a.id == widget.existing!.id).firstOrNull ?? widget.existing);
+    final ccy = fresh?.currency ?? ledger.state.currency;
+    var balMinor = fresh?.balanceMinor ?? 0;
+    if (fresh == null && _balCtrl.text.trim().isNotEmpty) {
       final parsed = Money.parseToMinor(_balCtrl.text, currency: ccy);
       if (parsed == null || parsed < 0) { setState(() => _error = 'Enter a valid non-negative balance.'); return; }
       balMinor = parsed;
     }
     setState(() { _saving = true; _error = null; });
-    await ledger.upsertAccount(LedgerAccount(id: widget.existing?.id ?? newScopedId('wal'), name: name, accountClass: _subtype == 'card' ? AccountClass.liability : AccountClass.asset, subtype: _subtype, currency: ccy, balanceMinor: balMinor, isPrimary: _isPrimary || ledger.state.accounts.isEmpty));
-    if (mounted) Navigator.of(context).pop();
+    try {
+      final id = fresh?.id ?? newScopedId('wal'), makePrimary = _isPrimary || ledger.state.accounts.isEmpty;
+      if (makePrimary) { for (final other in ledger.state.accounts.where((a) => a.isPrimary && a.id != id).toList()) { await ledger.upsertAccount(other.copyWith(isPrimary: false)); } }
+      await ledger.upsertAccount(LedgerAccount(id: id, name: name, accountClass: _subtype == 'card' ? AccountClass.liability : AccountClass.asset, subtype: _subtype, currency: ccy, balanceMinor: balMinor, isPrimary: makePrimary));
+      if (mounted) Navigator.of(context).pop();
+    } catch (e) { if (mounted) setState(() => _error = e.toString()); }
+    finally { if (mounted) setState(() => _saving = false); }
   }
 
   @override

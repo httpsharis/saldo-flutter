@@ -22,15 +22,32 @@ class PlanScreen extends StatefulWidget {
 
 class _PlanScreenState extends State<PlanScreen> {
   int _tab = 0;
+  final Set<String> _loggingIds = {};
 
   Future<void> _logPackagePayment(RecurringPlan pkg) async {
+    if (_loggingIds.contains(pkg.id)) return;
     final ledger = AppScope.ledgerOf(context);
     final primaryId = ledger.state.accounts.where((w) => w.isPrimary).firstOrNull?.id ?? ledger.state.accounts.firstOrNull?.id ?? '';
-    await ledger.addExpense(amountMinor: pkg.amountMinor, category: pkg.category, memo: pkg.name, walletId: pkg.walletId ?? primaryId, currency: pkg.currency);
-    final nextDue = pkg.nextDueAt.add(Duration(days: pkg.cycleDays));
-    await ledger.upsertSubscription(pkg.copyWith(nextDueAt: nextDue));
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Logged ${pkg.name} · Next due ${DateFormat('MMM d').format(nextDue.toLocal())}'), behavior: SnackBarBehavior.floating));
+    final wId = (pkg.walletId != null && ledger.state.accounts.any((a) => a.id == pkg.walletId)) ? pkg.walletId! : primaryId;
+    if (wId.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: const Text('Add a wallet first to log payments.'), behavior: SnackBarBehavior.floating,
+        action: SnackBarAction(label: 'Add wallet', onPressed: () => showWalletFormSheet(context)),
+      ));
+      return;
+    }
+    setState(() => _loggingIds.add(pkg.id));
+    try {
+      await ledger.addExpense(amountMinor: pkg.amountMinor, category: pkg.category, memo: pkg.name, walletId: wId, currency: pkg.currency);
+      final nextDue = pkg.nextDueAt.add(Duration(days: pkg.cycleDays));
+      await ledger.upsertSubscription(pkg.copyWith(nextDueAt: nextDue));
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Logged ${pkg.name} · Next due ${DateFormat('MMM d').format(nextDue.toLocal())}'), behavior: SnackBarBehavior.floating));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString()), behavior: SnackBarBehavior.floating));
+    } finally {
+      if (mounted) setState(() => _loggingIds.remove(pkg.id));
+    }
   }
 
   @override
@@ -127,7 +144,7 @@ class _PlanScreenState extends State<PlanScreen> {
           const SizedBox(height: 8),
           Text(Money.formatCompactMinor(monthlyTotal, currency: st.currency), style: SaldoText.numeral(const TextStyle(fontSize: 28, fontWeight: FontWeight.w700, letterSpacing: -0.7, color: SaldoColors.ink))),
           const SizedBox(height: 6),
-          Text('${active.length} active ${active.length == 1 ? 'package' : 'packages'}', style: const TextStyle(fontSize: 13, color: SaldoColors.inkMuted)),
+          Text('${active.length} active ${active.length == 1 ? 'package' : 'packages'}', style: SaldoText.numeral(const TextStyle(fontSize: 13, color: SaldoColors.inkMuted))),
         ]),
       ),
       const SizedBox(height: 14),
@@ -139,26 +156,27 @@ class _PlanScreenState extends State<PlanScreen> {
   }
 
   Widget _packageCard(BuildContext context, RecurringPlan p) {
-    final now = DateTime.now(), today = DateTime(now.year, now.month, now.day), dueLocal = p.nextDueAt.toLocal();
-    final days = DateTime(dueLocal.year, dueLocal.month, dueLocal.day).difference(today).inDays;
+    final now = DateTime.now(), dueLocal = p.nextDueAt.toLocal();
+    final days = DateTime.utc(dueLocal.year, dueLocal.month, dueLocal.day).difference(DateTime.utc(now.year, now.month, now.day)).inDays;
     final dueLabel = days < 0 ? 'Overdue ${-days}d' : (days == 0 ? 'Due today' : (days == 1 ? 'Due tomorrow' : 'Due in $days days'));
     final dueBg = days <= 0 ? SaldoColors.terracottaSoft : (days <= 3 ? SaldoColors.amberSoft : SaldoColors.surfaceMuted);
     final dueFg = days <= 0 ? SaldoColors.terracotta : (days <= 3 ? SaldoColors.amber : SaldoColors.inkMuted);
+    final logging = _loggingIds.contains(p.id);
     return SaldoCard(
       padding: const EdgeInsets.all(16), radius: 20, onTap: () => _showPackageSheet(context, existing: p),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(p.name, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: SaldoColors.ink)),
-            Text('Every ${p.cycleDays} days · ${DateFormat('MMM d').format(dueLocal)}', style: const TextStyle(fontSize: 12, color: SaldoColors.inkMuted)),
+            Text('Every ${p.cycleDays} days · ${DateFormat('MMM d').format(dueLocal)}', style: SaldoText.numeral(const TextStyle(fontSize: 12, color: SaldoColors.inkMuted))),
           ])),
           Text(Money.formatCompactMinor(p.amountMinor, currency: p.currency), style: SaldoText.numeral(const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: SaldoColors.ink))),
         ]),
         const SizedBox(height: 12),
         Row(children: [
-          Container(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6), decoration: BoxDecoration(color: dueBg, borderRadius: BorderRadius.circular(999)), child: Text(dueLabel, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: dueFg))),
+          Container(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6), decoration: BoxDecoration(color: dueBg, borderRadius: BorderRadius.circular(999)), child: Text(dueLabel, style: SaldoText.numeral(TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: dueFg)))),
           const Spacer(),
-          saldoPill('Log payment', active: true, onTap: () => _logPackagePayment(p)),
+          saldoPill(logging ? 'Logging...' : 'Log payment', active: true, onTap: logging ? null : () => _logPackagePayment(p)),
         ]),
       ]),
     );
@@ -187,7 +205,7 @@ class _BudgetForm extends StatefulWidget {
 
 class _BudgetFormState extends State<_BudgetForm> {
   late String _category = widget.existing?.category ?? 'Food';
-  late final _limitCtrl = TextEditingController(text: widget.existing == null ? '' : (widget.existing!.limitMinor ~/ Money.minorScale(widget.existing!.currency)).toString());
+  late final _limitCtrl = TextEditingController(text: widget.existing == null ? '' : Money.formatEditable(widget.existing!.limitMinor, currency: widget.existing!.currency));
   String? _error;
   bool _saving = false;
 
@@ -195,13 +213,17 @@ class _BudgetFormState extends State<_BudgetForm> {
   void dispose() { _limitCtrl.dispose(); super.dispose(); }
 
   Future<void> _save() async {
+    if (_saving) return;
     final ledger = AppScope.ledgerOf(context), ccy = widget.existing?.currency ?? ledger.state.currency;
     final limit = Money.parseToMinor(_limitCtrl.text, currency: ccy);
     if (limit == null || limit <= 0) { setState(() => _error = 'Enter a monthly limit above zero.'); return; }
     setState(() { _saving = true; _error = null; });
-    final existingId = widget.existing?.id ?? ledger.state.budgets.where((b) => b.category.toLowerCase() == _category.toLowerCase()).firstOrNull?.id;
-    await ledger.upsertBudget(BudgetLimit(id: existingId ?? newScopedId('bud'), category: _category, limitMinor: limit, currency: ccy));
-    if (mounted) Navigator.of(context).pop();
+    try {
+      final existingId = widget.existing?.id ?? ledger.state.budgets.where((b) => b.category.toLowerCase() == _category.toLowerCase()).firstOrNull?.id;
+      await ledger.upsertBudget(BudgetLimit(id: existingId ?? newScopedId('bud'), category: _category, limitMinor: limit, currency: ccy));
+      if (mounted) Navigator.of(context).pop();
+    } catch (e) { if (mounted) setState(() => _error = e.toString()); }
+    finally { if (mounted) setState(() => _saving = false); }
   }
 
   @override
@@ -224,7 +246,7 @@ class _PackageForm extends StatefulWidget {
 
 class _PackageFormState extends State<_PackageForm> {
   late final _nameCtrl = TextEditingController(text: widget.existing?.name ?? '');
-  late final _amtCtrl = TextEditingController(text: widget.existing == null ? '' : (widget.existing!.amountMinor ~/ Money.minorScale(widget.existing!.currency)).toString());
+  late final _amtCtrl = TextEditingController(text: widget.existing == null ? '' : Money.formatEditable(widget.existing!.amountMinor, currency: widget.existing!.currency));
   late int _cycleDays = widget.existing?.cycleDays ?? 30;
   late DateTime _nextDue = widget.existing?.nextDueAt.toLocal() ?? DateTime.now().add(const Duration(days: 7));
   String? _error;
@@ -239,16 +261,20 @@ class _PackageFormState extends State<_PackageForm> {
   }
 
   Future<void> _save() async {
+    if (_saving) return;
     final ledger = AppScope.ledgerOf(context), name = _nameCtrl.text.trim(), ccy = widget.existing?.currency ?? ledger.state.currency;
     final amt = Money.parseToMinor(_amtCtrl.text, currency: ccy);
     if (name.isEmpty) { setState(() => _error = 'Enter a package name.'); return; }
     if (amt == null || amt <= 0) { setState(() => _error = 'Enter an amount above zero.'); return; }
     setState(() { _saving = true; _error = null; });
-    await ledger.upsertSubscription(RecurringPlan(
-      id: widget.existing?.id ?? newScopedId('pkg'), name: name, amountMinor: amt, nextDueAt: _nextDue.toUtc(),
-      currency: ccy, category: widget.existing?.category ?? 'Subscriptions', cycleDays: _cycleDays, walletId: widget.existing?.walletId,
-    ));
-    if (mounted) Navigator.of(context).pop();
+    try {
+      await ledger.upsertSubscription(RecurringPlan(
+        id: widget.existing?.id ?? newScopedId('pkg'), name: name, amountMinor: amt, nextDueAt: _nextDue.toUtc(),
+        currency: ccy, category: widget.existing?.category ?? 'Subscriptions', cycleDays: _cycleDays, walletId: widget.existing?.walletId,
+      ));
+      if (mounted) Navigator.of(context).pop();
+    } catch (e) { if (mounted) setState(() => _error = e.toString()); }
+    finally { if (mounted) setState(() => _saving = false); }
   }
 
   @override

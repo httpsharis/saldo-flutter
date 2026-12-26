@@ -9,6 +9,7 @@ import '../../data/ai_command_engine.dart';
 import '../../data/services/media_picker_service.dart';
 import '../../domain/models.dart';
 import '../../domain/search_engine.dart';
+import '../../domain/split_engine.dart';
 import '../../state/app_scope.dart';
 import '../../state/state_models.dart';
 import '../home/entry_sheets.dart';
@@ -36,10 +37,12 @@ class _CommandSheetBody extends StatefulWidget {
 
 class _CommandSheetBodyState extends State<_CommandSheetBody> {
   final _ctrl = TextEditingController();
+  late final bool _ownsEngine = widget.engine == null;
   late final AiCommandEngine _engine = widget.engine ?? AiCommandEngine();
   late final MediaPickerService _picker = widget.mediaPicker ?? MediaPickerService();
 
   bool _analyzing = false, _confirming = false, _confirmed = false, _undone = false, _showScanChoices = false;
+  int _reqGen = 0;
   PickedReceiptImage? _receipt;
   AiProposal? _proposal;
   AiActionDraft? _draft;
@@ -51,37 +54,39 @@ class _CommandSheetBodyState extends State<_CommandSheetBody> {
   @override
   void initState() { super.initState(); _showScanChoices = widget.startReceiptScan; }
   @override
-  void dispose() { _ctrl.dispose(); super.dispose(); }
+  void dispose() { _ctrl.dispose(); if (_ownsEngine) _engine.dispose(); super.dispose(); }
 
-  void _onQueryChanged(String _) => setState(() { _error = null; _proposal = null; _draft = null; _preview = null; _confirmed = false; _undone = false; _result = null; });
+  void _onQueryChanged(String _) { if (_confirming) return; _reqGen++; setState(() { _analyzing = false; _error = null; _proposal = null; _draft = null; _preview = null; _confirmed = false; _undone = false; _result = null; }); }
 
   Future<void> _pickReceipt(bool fromCamera) async {
+    if (_confirming) return;
+    final gen = ++_reqGen;
     setState(() { _showScanChoices = false; _error = null; });
     final picked = fromCamera ? await _picker.captureReceiptPhoto() : await _picker.pickReceiptFromGallery();
-    if (!mounted) return;
+    if (!mounted || gen != _reqGen) return;
     if (picked == null) { setState(() => _error = 'No receipt photo selected.'); return; }
     setState(() => _receipt = picked);
     await _runAi(receiptOverride: picked);
   }
 
   Future<void> _runAi({String? promptOverride, PickedReceiptImage? receiptOverride}) async {
+    if (_confirming) return;
     final prompt = (promptOverride ?? _ctrl.text).trim(), receipt = receiptOverride ?? _receipt;
     if (prompt.isEmpty && receipt == null) return;
     if (promptOverride != null) _ctrl.text = promptOverride;
-    final ledger = AppScope.ledgerOf(context), people = AppScope.peopleOf(context);
+    final gen = ++_reqGen, ledger = AppScope.ledgerOf(context), people = AppScope.peopleOf(context);
     setState(() { _analyzing = true; _error = null; _confirmed = false; _undone = false; _result = null; _showScanChoices = false; });
     try {
       final prop = await _engine.analyze(prompt: prompt, ledger: ledger.state, people: people.state, receipt: receipt, history: _history);
-      if (!mounted) return;
-      _history.add(AiTurn(isUser: true, text: prompt, timestamp: DateTime.now()));
-      setState(() {
-        _analyzing = false; _proposal = prop;
-        if (prop is AiConfirmProposal) { _draft = prop.draft; _preview = prop.preview; } else { _draft = null; _preview = null; }
-      });
-    } catch (e) { if (mounted) setState(() { _analyzing = false; _error = e.toString(); }); }
+      if (!mounted || gen != _reqGen) return;
+      final now = DateTime.now(), reply = switch (prop) { AiAnswerProposal(:final message) => message, AiClarifyProposal(:final question) => question, AiConfirmProposal(:final message) => message };
+      _history..add(AiTurn(isUser: true, text: prompt.isEmpty ? '[Receipt attached]' : prompt, timestamp: now))..add(AiTurn(isUser: false, text: reply, timestamp: now, proposal: prop));
+      setState(() { _analyzing = false; _proposal = prop; _draft = prop is AiConfirmProposal ? prop.draft : null; _preview = prop is AiConfirmProposal ? prop.preview : null; });
+    } catch (e) { if (mounted && gen == _reqGen) setState(() { _analyzing = false; _error = e.toString(); }); }
   }
 
   void _updateDraft(AiActionDraft next) {
+    if (_confirming) return;
     final ledger = AppScope.ledgerOf(context), people = AppScope.peopleOf(context);
     setState(() { _draft = next; _preview = _engine.rebuildPreview(next, ledger.state, people.state); });
   }
@@ -98,7 +103,7 @@ class _CommandSheetBodyState extends State<_CommandSheetBody> {
 
   Future<void> _undo() async {
     final undoFn = _result?.undo;
-    if (undoFn == null || _undone) return;
+    if (undoFn == null || _undone || _confirming) return;
     setState(() => _confirming = true);
     try { await undoFn(); if (mounted) setState(() { _confirming = false; _undone = true; }); }
     catch (e) { if (mounted) setState(() { _confirming = false; _error = e.toString(); }); }
@@ -124,7 +129,8 @@ class _CommandSheetBodyState extends State<_CommandSheetBody> {
                   final search = q.isEmpty ? null : SearchEngine.search(
                     entries: mergedLedgerEntries(ledger.state, people.state), wallets: ledger.state.accounts,
                     contacts: people.state.contacts, groups: people.state.groups,
-                    budgets: ledger.state.budgets, subscriptions: ledger.state.subscriptions, filter: LedgerFilter(query: q),
+                    budgets: ledger.state.budgets, subscriptions: ledger.state.subscriptions,
+                    filter: LedgerFilter(query: q), monthStartDay: ledger.state.monthStartDay, weekStartDay: ledger.state.weekStartDay,
                   );
                   return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                     const SizedBox(height: 10),
@@ -132,11 +138,11 @@ class _CommandSheetBodyState extends State<_CommandSheetBody> {
                     Padding(padding: const EdgeInsets.fromLTRB(16, 12, 16, 8), child: _buildInputBar()),
                     if (_showScanChoices)
                       Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), child: Row(children: [
-                        Expanded(child: OutlinedButton.icon(onPressed: () => _pickReceipt(true), icon: const Icon(Icons.photo_camera_outlined, size: 18), label: const Text('Camera'))),
+                        Expanded(child: OutlinedButton.icon(onPressed: _confirming ? null : () => _pickReceipt(true), icon: const Icon(Icons.photo_camera_outlined, size: 18), label: const Text('Camera'))),
                         const SizedBox(width: 10),
-                        Expanded(child: OutlinedButton.icon(onPressed: () => _pickReceipt(false), icon: const Icon(Icons.photo_library_outlined, size: 18), label: const Text('Gallery'))),
+                        Expanded(child: OutlinedButton.icon(onPressed: _confirming ? null : () => _pickReceipt(false), icon: const Icon(Icons.photo_library_outlined, size: 18), label: const Text('Gallery'))),
                       ])),
-                    if (_receipt != null) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), child: Align(alignment: Alignment.centerLeft, child: saldoPill(_receipt!.name, active: true, onTap: () => setState(() => _receipt = null), icon: Icons.receipt_outlined))),
+                    if (_receipt != null) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), child: Align(alignment: Alignment.centerLeft, child: saldoPill(_receipt!.name, active: true, onTap: _confirming ? null : () => setState(() { _reqGen++; _receipt = null; }), icon: Icons.receipt_outlined))),
                     Flexible(
                       child: SingleChildScrollView(
                         padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
@@ -168,12 +174,12 @@ class _CommandSheetBodyState extends State<_CommandSheetBody> {
         child: Row(children: [
           const Icon(Icons.search_rounded, color: SaldoColors.inkMuted, size: 20), const SizedBox(width: 8),
           Expanded(child: TextField(
-            controller: _ctrl, textInputAction: TextInputAction.send, onChanged: _onQueryChanged, onSubmitted: (_) => _runAi(),
+            controller: _ctrl, enabled: !_confirming, textInputAction: TextInputAction.send, onChanged: _onQueryChanged, onSubmitted: (_) => _runAi(),
             decoration: const InputDecoration(hintText: 'Search anything or ask Saldo...', filled: false, border: InputBorder.none, enabledBorder: InputBorder.none, focusedBorder: InputBorder.none, contentPadding: EdgeInsets.symmetric(vertical: 12)),
           )),
-          SaldoPressable(semanticLabel: 'Scan receipt', excludeSemantics: true, onTap: () => setState(() => _showScanChoices = !_showScanChoices), child: const Center(child: Icon(Icons.document_scanner_outlined, color: SaldoColors.inkMuted, size: 20))),
+          SaldoPressable(semanticLabel: 'Scan receipt', excludeSemantics: true, onTap: _confirming ? null : () => setState(() => _showScanChoices = !_showScanChoices), child: const Center(child: Icon(Icons.document_scanner_outlined, color: SaldoColors.inkMuted, size: 20))),
           const SizedBox(width: 4),
-          SaldoPressable(semanticLabel: 'Ask Saldo', excludeSemantics: true, onTap: _analyzing ? null : () => _runAi(), child: Container(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10), decoration: BoxDecoration(color: SaldoColors.emerald, borderRadius: BorderRadius.circular(14)), child: const Text('Ask', style: TextStyle(color: SaldoColors.surface, fontSize: 13, fontWeight: FontWeight.w600)))),
+          SaldoPressable(semanticLabel: 'Ask Saldo', excludeSemantics: true, onTap: (_analyzing || _confirming) ? null : () => _runAi(), child: Container(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10), decoration: BoxDecoration(color: SaldoColors.emerald, borderRadius: BorderRadius.circular(14)), child: const Text('Ask', style: TextStyle(color: SaldoColors.surface, fontSize: 13, fontWeight: FontWeight.w600)))),
         ]),
       );
 
@@ -227,7 +233,7 @@ class _CommandSheetBodyState extends State<_CommandSheetBody> {
           const SizedBox(height: 12),
           Row(children: [
             Expanded(child: Text(_undone ? 'Undone · Balances restored.' : (_result?.summary ?? 'Saved.'), style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: SaldoColors.ink))),
-            if (!_undone && _result?.undo != null) saldoPill('Undo', active: false, onTap: _confirming ? () {} : _undo),
+            if (!_undone && _result?.undo != null) saldoPill('Undo', active: false, onTap: (_undone || _confirming) ? null : _undo),
           ]),
         ],
       ]),
@@ -240,32 +246,40 @@ class _CommandSheetBodyState extends State<_CommandSheetBody> {
     final canOutside = const {AiActionType.addTabCharge, AiActionType.addGroupBill, AiActionType.settlePerson}.contains(d.type);
     if (canWallet && (ledger.accounts.isNotEmpty || canOutside)) {
       final wName = d.keepSeparate ? 'Outside wallets' : (ledger.accounts.where((w) => w.id == d.walletId).firstOrNull?.name ?? ledger.accounts.firstOrNull?.name ?? 'Wallet');
-      pills.add(saldoPill(wName, active: false, icon: Icons.account_balance_wallet_outlined, onTap: () {
-        if (canOutside && !d.keepSeparate) { _updateDraft(d.copyWith(keepSeparate: true, clearWallet: true)); }
-        else if (ledger.accounts.isNotEmpty) {
-          final nextW = ledger.accounts[(ledger.accounts.indexWhere((w) => w.id == d.walletId) + 1) % ledger.accounts.length];
-          _updateDraft(d.copyWith(keepSeparate: false, walletId: nextW.id));
-        }
+      pills.add(saldoPill(wName, active: false, icon: Icons.account_balance_wallet_outlined, onTap: _confirming ? null : () {
+        if (ledger.accounts.isEmpty) { if (canOutside) _updateDraft(d.copyWith(keepSeparate: true, clearWallet: true)); return; }
+        if (d.keepSeparate) { _updateDraft(d.copyWith(keepSeparate: false, walletId: ledger.accounts.first.id)); return; }
+        final idx = ledger.accounts.indexWhere((w) => w.id == d.walletId), cur = idx < 0 ? 0 : idx;
+        if (cur + 1 < ledger.accounts.length) { _updateDraft(d.copyWith(keepSeparate: false, walletId: ledger.accounts[cur + 1].id)); }
+        else if (canOutside) { _updateDraft(d.copyWith(keepSeparate: true, clearWallet: true)); }
+        else { _updateDraft(d.copyWith(keepSeparate: false, walletId: ledger.accounts.first.id)); }
       }));
     }
     if (canOutside) {
-      final otherId = d.type == AiActionType.addGroupBill ? d.participantIds.where((id) => id != 'self').firstOrNull : d.counterpartyId;
+      final otherId = d.type == AiActionType.addGroupBill ? ((d.paidById != null && d.paidById != 'self') ? d.paidById : d.participantIds.where((id) => id != 'self').firstOrNull) : d.counterpartyId;
       final otherName = d.type == AiActionType.addGroupBill ? (d.participantNames[otherId] ?? 'Friend') : (d.counterpartyName ?? people.contacts.where((c) => c.id == d.counterpartyId).firstOrNull?.name ?? 'Friend');
-      pills.add(saldoPill(d.paidBySelf ? 'You paid' : '$otherName paid', active: false, icon: Icons.swap_horiz_rounded, onTap: () {
+      pills.add(saldoPill(d.paidBySelf ? 'You paid' : '$otherName paid', active: false, icon: Icons.swap_horiz_rounded, onTap: _confirming ? null : () {
         final nextSelf = !d.paidBySelf;
         _updateDraft(d.copyWith(paidBySelf: nextSelf, paidById: nextSelf ? 'self' : otherId, keepSeparate: !nextSelf ? true : d.keepSeparate));
       }));
     }
     if (d.type == AiActionType.addGroupBill) {
       const names = {SplitMode.equal: 'Equal', SplitMode.exact: 'Exact', SplitMode.percentage: '%', SplitMode.shares: 'Shares'};
-      pills.add(saldoPill('Split: ${names[d.splitMode]}', active: false, icon: Icons.call_split_rounded, onTap: () {
+      pills.add(saldoPill('Split: ${names[d.splitMode]}', active: false, icon: Icons.call_split_rounded, onTap: _confirming ? null : () {
         final next = SplitMode.values[(SplitMode.values.indexOf(d.splitMode) + 1) % SplitMode.values.length];
-        _updateDraft(d.copyWith(splitMode: next, splitWeights: next == SplitMode.equal ? const {} : d.splitWeights));
+        final ids = d.participantIds.isEmpty ? const ['self'] : d.participantIds;
+        final weights = switch (next) {
+          SplitMode.equal => const <String, num>{},
+          SplitMode.exact => SplitEngine.allocate(totalMinor: d.amountMinor, participantIds: ids, mode: SplitMode.equal).map((k, v) => MapEntry<String, num>(k, v)),
+          SplitMode.percentage => SplitEngine.allocate(totalMinor: 10000, participantIds: ids, mode: SplitMode.equal).map((k, v) => MapEntry<String, num>(k, v / 100)),
+          SplitMode.shares => {for (final id in ids) id: 1},
+        };
+        _updateDraft(d.copyWith(splitMode: next, splitWeights: weights));
       }));
     }
     if (const {AiActionType.addExpense, AiActionType.addIncome, AiActionType.addGroupBill, AiActionType.editEntry, AiActionType.upsertBudget, AiActionType.upsertPackage}.contains(d.type)) {
       final list = d.type == AiActionType.addIncome ? kIncomeCategories : kExpenseCategories;
-      pills.add(saldoPill(d.category, active: false, icon: categoryIcon(d.category), onTap: () => _updateDraft(d.copyWith(category: list[(list.indexOf(d.category) + 1) % list.length]))));
+      pills.add(saldoPill(d.category, active: false, icon: categoryIcon(d.category), onTap: _confirming ? null : () => _updateDraft(d.copyWith(category: list[(list.indexOf(d.category) + 1) % list.length]))));
     }
     return pills;
   }
