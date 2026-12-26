@@ -60,7 +60,7 @@ Future<bool> initializeFirebaseSafely() async {
       options: const FirebaseOptions(
         apiKey: AppConfig.firebaseWebApiKey,
         appId: AppConfig.firebaseAppId,
-        messagingSenderId: '0',
+        messagingSenderId: AppConfig.firebaseMessagingSenderId,
         projectId: AppConfig.firebaseProjectId,
         authDomain: '${AppConfig.firebaseProjectId}.firebaseapp.com',
       ),

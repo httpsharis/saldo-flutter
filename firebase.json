@@ -8,6 +8,7 @@
       "emailPassword": true,
       "googleSignIn": {
         "oAuthBrandDisplayName": "Saldo",
+        "supportEmail": "imharis021@gmail.com",
         "authorizedRedirectUris": [
           "https://saldo-finance-iota.vercel.app",
           "https://saldo-finance-iota.vercel.app/app/",

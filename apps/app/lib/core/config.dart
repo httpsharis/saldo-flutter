@@ -16,6 +16,12 @@ abstract final class AppConfig {
   /// Firebase App ID for the current target platform.
   static const String firebaseAppId = String.fromEnvironment('FIREBASE_APP_ID');
 
+  /// Firebase Messaging Sender ID (project number).
+  static const String firebaseMessagingSenderId = String.fromEnvironment(
+    'FIREBASE_MESSAGING_SENDER_ID',
+    defaultValue: '585555447997',
+  );
+
   /// Google OAuth Web client ID used for Google Sign-In.
   static const String googleWebClientId =
       String.fromEnvironment('GOOGLE_WEB_CLIENT_ID');
