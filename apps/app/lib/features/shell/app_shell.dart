@@ -29,11 +29,26 @@ class AppShell extends StatefulWidget {
   State<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends State<AppShell> {
+class _AppShellState extends State<AppShell> with SingleTickerProviderStateMixin {
   late int _index = widget.initialIndex.clamp(0, _tabs.length - 1);
+  late final AnimationController _anim = AnimationController(vsync: this, duration: SaldoMotion.fast, value: 1.0);
+  late final Animation<double> _fade = Tween(begin: 0.72, end: 1.0).animate(CurvedAnimation(parent: _anim, curve: SaldoMotion.curve));
+  late final Animation<Offset> _slide = Tween(begin: const Offset(0, 0.015), end: Offset.zero).animate(CurvedAnimation(parent: _anim, curve: SaldoMotion.curve));
+
+  @override
+  void dispose() {
+    _anim.dispose();
+    super.dispose();
+  }
 
   void _selectTab(int next) {
-    if (_index != next) setState(() => _index = next);
+    if (_index == next) return;
+    setState(() => _index = next);
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _anim.value = 1.0;
+    } else {
+      _anim.forward(from: 0);
+    }
   }
 
   void _handleQuickAdd() {
@@ -54,14 +69,9 @@ class _AppShellState extends State<AppShell> {
       widget.planBuilder?.call(context) ?? const _TabPlaceholder(title: 'Plan', icon: Icons.pie_chart_outline_rounded, emptyTitle: 'Budgets and recurring plans', emptySubtitle: 'Set calm monthly spending caps and keep recurring bills on schedule.'),
       widget.profileBuilder?.call(context) ?? const _TabPlaceholder(title: 'Profile', icon: Icons.person_outline_rounded, emptyTitle: 'Insights and preferences', emptySubtitle: 'Review monthly recaps, sync status, and account settings.'),
     ];
-    return TweenAnimationBuilder<double>(
-      key: ValueKey(_index), tween: Tween(begin: 0.0, end: 1.0),
-      duration: SaldoMotion.fast, curve: SaldoMotion.curve,
-      builder: (_, t, child) => Opacity(
-        opacity: 0.65 + (0.35 * t),
-        child: Transform.translate(offset: Offset(0, (1 - t) * 6), child: child),
-      ),
-      child: IndexedStack(index: _index, children: pages),
+    return FadeTransition(
+      opacity: _fade,
+      child: SlideTransition(position: _slide, child: IndexedStack(index: _index, children: pages)),
     );
   }
 
@@ -166,47 +176,60 @@ class _DesktopRail extends StatelessWidget {
         border: Border(right: BorderSide(color: SaldoColors.hairline)),
       ),
       child: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 24, 16, 20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Padding(padding: EdgeInsets.symmetric(horizontal: 8), child: SaldoWordmark(fontSize: 24)),
-              const SizedBox(height: 24),
-              SaldoPressable(
-                onTap: onQuickAdd, semanticLabel: 'Quick add', excludeSemantics: true,
-                child: Container(
-                  height: 48,
-                  decoration: BoxDecoration(color: SaldoColors.emerald, borderRadius: BorderRadius.circular(999)),
-                  child: const Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
+        child: LayoutBuilder(
+          builder: (_, c) => SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 24, 16, 20),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: (c.maxHeight - 44).clamp(0.0, double.infinity)),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Icon(Icons.add_rounded, color: SaldoColors.surface, size: 20),
-                      SizedBox(width: 8),
-                      Text('Add entry', style: TextStyle(color: SaldoColors.surface, fontSize: 14, fontWeight: FontWeight.w600)),
+                      const Padding(padding: EdgeInsets.symmetric(horizontal: 8), child: SaldoWordmark(fontSize: 24)),
+                      const SizedBox(height: 24),
+                      SaldoPressable(
+                        onTap: onQuickAdd, semanticLabel: 'Quick add', excludeSemantics: true,
+                        child: Container(
+                          height: 48,
+                          decoration: BoxDecoration(color: SaldoColors.emerald, borderRadius: BorderRadius.circular(999)),
+                          child: const Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(Icons.add_rounded, color: SaldoColors.surface, size: 20),
+                              SizedBox(width: 8),
+                              Text('Quick add', style: TextStyle(color: SaldoColors.surface, fontSize: 14, fontWeight: FontWeight.w600)),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+                      for (var i = 0; i < _tabs.length; i++) ...[
+                        _railItem(i),
+                        const SizedBox(height: 6),
+                      ],
                     ],
                   ),
-                ),
-              ),
-              const SizedBox(height: 20),
-              for (var i = 0; i < _tabs.length; i++) ...[
-                _railItem(i),
-                const SizedBox(height: 6),
-              ],
-              const Spacer(),
-              ListenableBuilder(
-                listenable: auth,
-                builder: (_, _) => Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                  decoration: BoxDecoration(color: SaldoColors.surfaceMuted, borderRadius: BorderRadius.circular(14)),
-                  child: Text(
-                    auth.state.isGuest ? 'Guest · Offline' : (auth.state.displayName.isEmpty ? 'Signed in' : auth.state.displayName),
-                    maxLines: 1, overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: SaldoColors.inkMuted),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 16),
+                    child: ListenableBuilder(
+                      listenable: auth,
+                      builder: (_, _) => Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        decoration: BoxDecoration(color: SaldoColors.surfaceMuted, borderRadius: BorderRadius.circular(14)),
+                        child: Text(
+                          auth.state.isGuest ? 'Guest · Offline' : (auth.state.displayName.isEmpty ? 'Signed in' : auth.state.displayName),
+                          maxLines: 1, overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: SaldoColors.inkMuted),
+                        ),
+                      ),
+                    ),
                   ),
-                ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
       ),
@@ -221,10 +244,7 @@ class _DesktopRail extends StatelessWidget {
       child: AnimatedContainer(
         duration: SaldoMotion.fast, curve: SaldoMotion.curve,
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        decoration: BoxDecoration(
-          color: active ? SaldoColors.emeraldSoft : Colors.transparent,
-          borderRadius: BorderRadius.circular(14),
-        ),
+        decoration: BoxDecoration(color: active ? SaldoColors.emeraldSoft : Colors.transparent, borderRadius: BorderRadius.circular(14)),
         child: Row(children: [
           Icon(active ? tab.active : tab.icon, size: 20, color: active ? SaldoColors.emerald : SaldoColors.inkMuted),
           const SizedBox(width: 12),

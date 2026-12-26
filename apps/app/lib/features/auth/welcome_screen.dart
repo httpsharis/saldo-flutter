@@ -8,11 +8,34 @@ import '../../state/app_scope.dart';
 import 'auth_forms.dart';
 
 /// Entry screen offering Google-first sign-in, email auth, and offline Guest mode.
-class WelcomeScreen extends StatelessWidget {
+class WelcomeScreen extends StatefulWidget {
   const WelcomeScreen({super.key});
+  @override
+  State<WelcomeScreen> createState() => _WelcomeScreenState();
+}
+
+class _WelcomeScreenState extends State<WelcomeScreen> {
+  bool _enteringGuest = false;
 
   void _openAuth(BuildContext context, {required bool signUp}) =>
       Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => AuthFormsScreen(initialSignUp: signUp)));
+
+  Future<void> _signInWithGoogle() async {
+    final auth = AppScope.authOf(context);
+    if (auth.state.isBusy || _enteringGuest) return;
+    await auth.signInWithGoogle();
+  }
+
+  Future<void> _continueAsGuest() async {
+    final auth = AppScope.authOf(context);
+    if (auth.state.isBusy || _enteringGuest) return;
+    setState(() => _enteringGuest = true);
+    try {
+      await auth.continueAsGuest();
+    } finally {
+      if (mounted) setState(() => _enteringGuest = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -24,7 +47,7 @@ class WelcomeScreen extends StatelessWidget {
           listenable: auth,
           builder: (context, _) {
             final st = auth.state;
-            final busy = st.isBusy;
+            final busy = st.isBusy || _enteringGuest;
             final lastGoogle = st.lastAuthMethod == 'google';
             final lastEmail = st.lastAuthMethod == 'email' || st.lastAuthMethod == 'emailLink';
 
@@ -32,7 +55,7 @@ class WelcomeScreen extends StatelessWidget {
               builder: (context, c) => SingleChildScrollView(
                 padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 18),
                 child: ConstrainedBox(
-                  constraints: BoxConstraints(minHeight: c.maxHeight - 36),
+                  constraints: BoxConstraints(minHeight: (c.maxHeight - 36).clamp(0.0, double.infinity)),
                   child: Center(
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 420),
@@ -68,7 +91,7 @@ class WelcomeScreen extends StatelessWidget {
                                 const SaldoSkeleton(height: 52, radius: 999),
                               ] else ...[
                                 SaldoPressable(
-                                  onTap: () => auth.signInWithGoogle(),
+                                  onTap: _signInWithGoogle,
                                   child: Container(
                                     height: 54,
                                     padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -113,14 +136,14 @@ class WelcomeScreen extends StatelessWidget {
                               const SizedBox(height: 8),
                               Center(
                                 child: TextButton(
-                                  onPressed: busy ? null : () => auth.continueAsGuest(),
+                                  onPressed: busy ? null : _continueAsGuest,
                                   child: const Text('Continue as Guest'),
                                 ),
                               ),
                               const Text(
                                 'Offline mode keeps your data on this device until you sign in.',
                                 textAlign: TextAlign.center,
-                                style: TextStyle(fontSize: 12, color: SaldoColors.inkWhisper),
+                                style: TextStyle(fontSize: 12, color: SaldoColors.inkMuted),
                               ),
                             ],
                           ),

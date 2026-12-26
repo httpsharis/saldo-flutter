@@ -16,9 +16,7 @@ abstract final class SaldoColors {
 
 /// Shared motion durations and curve tuned for calm tactile responsiveness.
 abstract final class SaldoMotion {
-  static const fast = Duration(milliseconds: 160);
-  static const normal = Duration(milliseconds: 260);
-  static const slow = Duration(milliseconds: 380);
+  static const fast = Duration(milliseconds: 160), normal = Duration(milliseconds: 260), slow = Duration(milliseconds: 380);
   static const Curve curve = Curves.easeOutCubic;
 }
 
@@ -55,12 +53,8 @@ abstract final class SaldoV3Theme {
     final stadium = RoundedRectangleBorder(borderRadius: BorderRadius.circular(999));
     final inputBorder = OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none);
     return ThemeData(
-      useMaterial3: true,
-      colorScheme: scheme,
-      scaffoldBackgroundColor: SaldoColors.canvas,
-      canvasColor: SaldoColors.canvas,
-      splashFactory: NoSplash.splashFactory,
-      highlightColor: Colors.transparent,
+      useMaterial3: true, colorScheme: scheme, scaffoldBackgroundColor: SaldoColors.canvas, canvasColor: SaldoColors.canvas,
+      splashFactory: NoSplash.splashFactory, highlightColor: Colors.transparent,
       pageTransitionsTheme: PageTransitionsTheme(builders: {for (final p in TargetPlatform.values) p: const CupertinoPageTransitionsBuilder()}),
       appBarTheme: const AppBarTheme(
         backgroundColor: SaldoColors.canvas, foregroundColor: SaldoColors.ink, elevation: 0, scrolledUnderElevation: 0, centerTitle: false,
@@ -111,13 +105,10 @@ class SaldoWordmark extends StatelessWidget {
   const SaldoWordmark({super.key, this.fontSize = 26});
   final double fontSize;
   @override
-  Widget build(BuildContext context) => Text.rich(
-        TextSpan(
-          text: 'Saldo',
-          style: TextStyle(fontSize: fontSize, fontWeight: FontWeight.w700, letterSpacing: -0.9, color: SaldoColors.ink),
-          children: const [TextSpan(text: '°', style: TextStyle(color: SaldoColors.emerald))],
-        ),
-      );
+  Widget build(BuildContext context) => Text.rich(TextSpan(
+        text: 'Saldo', style: TextStyle(fontSize: fontSize, fontWeight: FontWeight.w700, letterSpacing: -0.9, color: SaldoColors.ink),
+        children: const [TextSpan(text: '°', style: TextStyle(color: SaldoColors.emerald))],
+      ));
 }
 
 /// Borderless pure-white floating card with soft whisper diffusion shadow.
@@ -144,7 +135,7 @@ class SaldoCard extends StatelessWidget {
   }
 }
 
-/// Tactile press wrapper with 0.97 scale compression, haptic tick, and 44x44 floor.
+/// Tactile press wrapper with 0.97 scale compression, keyboard/focus support, and 44x44 floor.
 class SaldoPressable extends StatefulWidget {
   const SaldoPressable({
     super.key, required this.child, this.onTap, this.minTouchTarget = true,
@@ -160,24 +151,41 @@ class SaldoPressable extends StatefulWidget {
 }
 
 class _SaldoPressableState extends State<SaldoPressable> {
-  bool _pressed = false;
-  void _set(bool v) { if (_pressed != v && mounted) setState(() => _pressed = v); }
+  bool _pressed = false, _focused = false;
+
+  @override
+  void didUpdateWidget(covariant SaldoPressable oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.onTap == null && _pressed) _pressed = false;
+  }
+
+  void _setPressed(bool v) { if (_pressed != v && mounted) setState(() => _pressed = v); }
+  void _setFocused(bool v) { if (_focused != v && mounted) setState(() => _focused = v); }
+  void _activate() { if (widget.onTap == null) return; HapticFeedback.selectionClick(); widget.onTap!(); }
 
   @override
   Widget build(BuildContext context) {
     final enabled = widget.onTap != null;
     Widget inner = AnimatedScale(scale: _pressed ? 0.97 : 1.0, duration: SaldoMotion.fast, curve: SaldoMotion.curve, child: widget.child);
+    if (_focused && enabled) {
+      inner = DecoratedBox(position: DecorationPosition.foreground, decoration: BoxDecoration(borderRadius: BorderRadius.circular(18), border: Border.all(color: SaldoColors.emerald, width: 2)), child: inner);
+    }
     if (widget.minTouchTarget) inner = ConstrainedBox(constraints: const BoxConstraints(minWidth: 44, minHeight: 44), child: inner);
-    return Semantics(
-      button: true, enabled: enabled, selected: widget.selected,
-      label: widget.semanticLabel, excludeSemantics: widget.excludeSemantics,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTapDown: enabled ? (_) => _set(true) : null,
-        onTapCancel: enabled ? () => _set(false) : null,
-        onTapUp: enabled ? (_) => _set(false) : null,
-        onTap: enabled ? () { HapticFeedback.selectionClick(); widget.onTap?.call(); } : null,
-        child: inner,
+    return FocusableActionDetector(
+      enabled: enabled, mouseCursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic, onShowFocusHighlight: _setFocused,
+      actions: <Type, Action<Intent>>{
+        ActivateIntent: CallbackAction<ActivateIntent>(onInvoke: (_) { _activate(); return null; }),
+        ButtonActivateIntent: CallbackAction<ButtonActivateIntent>(onInvoke: (_) { _activate(); return null; }),
+      },
+      child: Semantics(
+        button: true, enabled: enabled, selected: widget.selected, label: widget.semanticLabel,
+        excludeSemantics: widget.excludeSemantics, onTap: (enabled && widget.excludeSemantics) ? _activate : null,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapDown: enabled ? (_) => _setPressed(true) : null, onTapCancel: enabled ? () => _setPressed(false) : null,
+          onTapUp: enabled ? (_) => _setPressed(false) : null, onTap: enabled ? _activate : null,
+          child: inner,
+        ),
       ),
     );
   }
@@ -185,10 +193,13 @@ class _SaldoPressableState extends State<SaldoPressable> {
 
 /// Smooth Apple-style animated sliding pill selector over a warm stone track.
 class SaldoSlidingTabs extends StatelessWidget {
-  const SaldoSlidingTabs({super.key, required this.labels, required this.selectedIndex, required this.onChanged});
+  const SaldoSlidingTabs({
+    super.key, required this.labels, required this.selectedIndex, required this.onChanged, this.enabled = true,
+  });
   final List<String> labels;
   final int selectedIndex;
   final ValueChanged<int> onChanged;
+  final bool enabled;
 
   @override
   Widget build(BuildContext context) {
@@ -212,7 +223,7 @@ class SaldoSlidingTabs extends StatelessWidget {
             for (var i = 0; i < n; i++)
               Expanded(
                 child: SaldoPressable(
-                  selected: i == selectedIndex, onTap: () => onChanged(i),
+                  selected: i == selectedIndex, onTap: enabled ? () => onChanged(i) : null,
                   child: Center(
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
@@ -293,18 +304,15 @@ Future<T?> showSaldoSheet<T>({required BuildContext context, required WidgetBuil
         padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
         child: Container(
           decoration: const BoxDecoration(color: SaldoColors.surface, borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
-          child: SafeArea(
-            top: false,
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
-              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Center(child: Container(width: 36, height: 4, decoration: BoxDecoration(color: SaldoColors.hairline, borderRadius: BorderRadius.circular(999)))),
-                if (title != null) ...[const SizedBox(height: 16), Text(title, style: Theme.of(ctx).textTheme.titleLarge)],
-                const SizedBox(height: 16),
-                builder(ctx),
-              ]),
-            ),
-          ),
+          child: SafeArea(top: false, child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Center(child: Container(width: 36, height: 4, decoration: BoxDecoration(color: SaldoColors.hairline, borderRadius: BorderRadius.circular(999)))),
+              if (title != null) ...[const SizedBox(height: 16), Text(title, style: Theme.of(ctx).textTheme.titleLarge)],
+              const SizedBox(height: 16),
+              builder(ctx),
+            ]),
+          )),
         ),
       ),
     );

@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saldo/core/theme.dart';
 import 'package:saldo/data/backend_gateway.dart';
@@ -527,6 +529,212 @@ void main() {
       }
     },
   );
+
+  testWidgets('AppShell IndexedStack preserves stateful TextField text across tab switches', (
+    WidgetTester tester,
+  ) async {
+    final store = LocalStore(prefs: _MemoryPrefs());
+    final gw = _FakeGateway();
+    final ledger = LedgerController(gateway: gw, store: store);
+    final people = PeopleController(gateway: gw, store: store, ledger: ledger);
+    final auth = AuthController(gateway: gw, store: store, ledger: ledger, people: people);
+    addTearDown(() { auth.dispose(); people.dispose(); ledger.dispose(); gw.dispose(); });
+
+    await tester.pumpWidget(
+      AppScope(
+        auth: auth, ledger: ledger, people: people,
+        child: MaterialApp(
+          theme: SaldoV3Theme.light(),
+          home: AppShell(
+            homeBuilder: (_) => const _StatefulDraftBox(),
+            peopleBuilder: (_) => const Center(child: Text('Body:People')),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), 'Coffee with Ali');
+    await tester.tap(find.text('People'));
+    await tester.pumpAndSettle();
+    expect(find.text('Body:People'), findsOneWidget);
+
+    await tester.tap(find.text('Home'));
+    await tester.pumpAndSettle();
+    expect(find.text('Coffee with Ali'), findsOneWidget);
+  });
+
+  testWidgets('SaldoPressable activates via keyboard Enter/Space and exposes semantic tap when excludeSemantics is true', (
+    WidgetTester tester,
+  ) async {
+    var count = 0;
+    final semantics = tester.ensureSemantics();
+    try {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: SaldoV3Theme.light(),
+          home: Scaffold(
+            body: Center(
+              child: SaldoPressable(
+                semanticLabel: 'Quick add',
+                excludeSemantics: true,
+                onTap: () => count++,
+                child: const Icon(Icons.add_rounded),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Semantic tap action works even when excludeSemantics is true
+      final node = tester.getSemantics(find.bySemanticsLabel('Quick add'));
+      expect(node.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+      tester.semantics.tap(find.semantics.byLabel('Quick add'));
+      await tester.pumpAndSettle();
+      expect(count, 1);
+
+      // Keyboard Tab -> Enter and Space both activate
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(count, 2);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pumpAndSettle();
+      expect(count, 3);
+    } finally {
+      semantics.dispose();
+    }
+  });
+
+  testWidgets('Onboarding rejects invalid/negative balance and recovers cleanly when save fails', (
+    WidgetTester tester,
+  ) async {
+    final store = LocalStore(prefs: _MemoryPrefs());
+    final gw = _FakeGateway();
+    final ledger = _ThrowingOnceLedgerController(gateway: gw, store: store);
+    final people = PeopleController(gateway: gw, store: store, ledger: ledger);
+    final auth = AuthController(gateway: gw, store: store, ledger: ledger, people: people);
+    addTearDown(() { auth.dispose(); people.dispose(); ledger.dispose(); gw.dispose(); });
+    await auth.continueAsGuest();
+
+    await tester.pumpWidget(
+      SaldoApp(v3AuthController: auth, v3LedgerController: ledger, v3PeopleController: people),
+    );
+    await tester.pumpAndSettle();
+
+    // Advance to Step 3
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+
+    // Negative balance blocked with inline error
+    await tester.enterText(find.byType(TextField).at(1), '-500');
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('valid non-negative balance'), findsOneWidget);
+    expect(find.text('Add your first wallet'), findsOneWidget);
+
+    // Non-numeric balance blocked on swipe as well
+    await tester.enterText(find.byType(TextField).at(1), 'abc');
+    await tester.fling(find.text('Add your first wallet'), const Offset(-400, 0), 1000);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('valid non-negative balance'), findsOneWidget);
+    expect(find.text('Add your first wallet'), findsOneWidget);
+
+    // Valid balance advances to Step 4
+    await tester.enterText(find.byType(TextField).at(1), '1200');
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    expect(find.text('All set'), findsOneWidget);
+
+    // First save fails -> recovers out of saving state and shows retryable banner
+    await tester.tap(find.text('Open Saldo'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Could not save your setup'), findsOneWidget);
+    expect(find.text('Open Saldo'), findsOneWidget);
+
+    // Retry succeeds -> enters AppShell
+    await tester.tap(find.text('Open Saldo'));
+    await tester.pumpAndSettle();
+    expect(ledger.state.onboardingCompleted, isTrue);
+    expect(find.byType(AppShell), findsOneWidget);
+  });
+
+  testWidgets('Guest to real account upgrade pops pushed auth routes back to root', (
+    WidgetTester tester,
+  ) async {
+    final store = LocalStore(prefs: _MemoryPrefs());
+    final gw = _FakeGateway();
+    final ledger = LedgerController(gateway: gw, store: store);
+    final people = PeopleController(gateway: gw, store: store, ledger: ledger);
+    final auth = AuthController(gateway: gw, store: store, ledger: ledger, people: people);
+    addTearDown(() { auth.dispose(); people.dispose(); ledger.dispose(); gw.dispose(); });
+
+    await auth.continueAsGuest();
+    await ledger.completeOnboarding(
+      currency: 'PKR', monthStartDay: 1, weekStartDay: 'Monday',
+      wallets: const [LedgerAccount(id: 'w1', name: 'Cash', accountClass: AccountClass.asset)],
+    );
+
+    await tester.pumpWidget(
+      SaldoApp(v3AuthController: auth, v3LedgerController: ledger, v3PeopleController: people),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(AppShell), findsOneWidget);
+
+    // Push AuthFormsScreen from Guest AppShell (e.g. "Upgrade account")
+    final nav = tester.state<NavigatorState>(find.byType(Navigator));
+    unawaited(nav.push<void>(MaterialPageRoute(builder: (_) => const AuthFormsScreen())));
+    await tester.pumpAndSettle();
+    expect(find.byType(AuthFormsScreen), findsOneWidget);
+
+    // Signing in upgrades Guest -> real account and pops pushed route cleanly to root
+    await tester.tap(find.text('Continue with Google'));
+    await tester.pumpAndSettle();
+
+    expect(auth.state.signedIn, isTrue);
+    expect(auth.state.isGuest, isFalse);
+    expect(find.byType(AuthFormsScreen), findsNothing);
+    expect(find.byType(AppShell), findsOneWidget);
+  });
+}
+
+class _StatefulDraftBox extends StatefulWidget {
+  const _StatefulDraftBox();
+  @override
+  State<_StatefulDraftBox> createState() => _StatefulDraftBoxState();
+}
+
+class _StatefulDraftBoxState extends State<_StatefulDraftBox> {
+  final _ctrl = TextEditingController();
+  @override
+  void dispose() { _ctrl.dispose(); super.dispose(); }
+  @override
+  Widget build(BuildContext context) => Center(child: Padding(padding: const EdgeInsets.all(20), child: TextField(controller: _ctrl)));
+}
+
+class _ThrowingOnceLedgerController extends LedgerController {
+  _ThrowingOnceLedgerController({required super.gateway, required super.store});
+  bool _failedOnce = false;
+
+  @override
+  Future<void> completeOnboarding({
+    required String currency, required int monthStartDay, required String weekStartDay,
+    required List<LedgerAccount> wallets, List<BudgetLimit> initialBudgets = const [],
+  }) async {
+    if (!_failedOnce) {
+      _failedOnce = true;
+      throw StateError('Simulated storage write error');
+    }
+    return super.completeOnboarding(
+      currency: currency, monthStartDay: monthStartDay, weekStartDay: weekStartDay,
+      wallets: wallets, initialBudgets: initialBudgets,
+    );
+  }
 }
 
 class _FakeBuildContext implements BuildContext {
