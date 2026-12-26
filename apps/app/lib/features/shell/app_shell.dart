@@ -3,11 +3,13 @@ library;
 
 import 'package:flutter/material.dart';
 
-import '../../core/money.dart';
 import '../../core/theme.dart';
 import '../../state/app_scope.dart';
 import '../home/home_screen.dart';
+import '../people/people_screen.dart';
+import '../people/split_composer_sheet.dart';
 import '../planning/plan_screen.dart';
+import '../profile/profile_screen.dart';
 import '../quick_add/quick_add_sheet.dart';
 
 const _tabs = [
@@ -61,10 +63,10 @@ class _AppShellState extends State<AppShell> with SingleTickerProviderStateMixin
 
   Widget _buildContent(BuildContext context) {
     final pages = [
-      widget.homeBuilder?.call(context) ?? HomeScreen(onOpenPeople: () => _selectTab(1), onOpenSplit: () => _handleQuickAdd(QuickAddMode.split)),
-      widget.peopleBuilder?.call(context) ?? const _TabPlaceholder(title: 'People', icon: Icons.people_outline_rounded, emptyTitle: 'Shared tabs and groups', emptySubtitle: 'Track 1-on-1 tabs and group bills without cluttering your wallets.'),
+      widget.homeBuilder?.call(context) ?? HomeScreen(onOpenPeople: () => _selectTab(1), onOpenSplit: () => showSplitComposerSheet(context)),
+      widget.peopleBuilder?.call(context) ?? const PeopleScreen(),
       widget.planBuilder?.call(context) ?? const PlanScreen(),
-      widget.profileBuilder?.call(context) ?? const _TabPlaceholder(title: 'Profile', icon: Icons.person_outline_rounded, emptyTitle: 'Insights and preferences', emptySubtitle: 'Review monthly recaps, sync status, and account settings.'),
+      widget.profileBuilder?.call(context) ?? const ProfileScreen(),
     ];
     return FadeTransition(
       opacity: _fade,
@@ -253,44 +255,6 @@ class _DesktopRail extends StatelessWidget {
             ),
           ),
         ]),
-      ),
-    );
-  }
-}
-
-class _TabPlaceholder extends StatelessWidget {
-  const _TabPlaceholder({required this.title, required this.icon, required this.emptyTitle, required this.emptySubtitle});
-  final String title, emptyTitle, emptySubtitle;
-  final IconData icon;
-
-  @override
-  Widget build(BuildContext context) {
-    final ledger = AppScope.ledgerOf(context);
-    return SafeArea(
-      child: ListenableBuilder(
-        listenable: ledger,
-        builder: (context, _) {
-          final st = ledger.state;
-          final bal = Money.formatCompactMinor(st.summary.availableMinor, currency: st.currency);
-          return ListView(
-            padding: const EdgeInsets.fromLTRB(20, 20, 20, 32),
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(title, style: Theme.of(context).textTheme.headlineMedium),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                    decoration: BoxDecoration(color: SaldoColors.surfaceMuted, borderRadius: BorderRadius.circular(999)),
-                    child: Text(bal, style: SaldoText.numeral(const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: SaldoColors.ink))),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 20),
-              SaldoCard(child: SaldoEmptyState(icon: icon, title: emptyTitle, subtitle: emptySubtitle)),
-            ],
-          );
-        },
       ),
     );
   }
