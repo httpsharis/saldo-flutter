@@ -315,7 +315,7 @@ void main() {
     await tester.tap(find.text('Check'));
     await tester.pumpAndSettle();
     expect(find.text('Update available (v1.2.0)'), findsOneWidget);
-    expect(find.text('Download update'), findsOneWidget);
+    expect(find.text('Update now'), findsOneWidget);
 
     // 5. Account: Guest shows Sign in or create account -> AuthFormsScreen, and Sign out confirms & signs out
     await tester.scrollUntilVisible(find.text('Sign out'), 250, scrollable: find.byType(Scrollable).first);

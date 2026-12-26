@@ -1,9 +1,12 @@
 /// Responsive 4-tab Saldo° v3 shell with mobile center Quick Add & desktop rail.
 library;
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/theme.dart';
+import '../../data/services/app_updater_service.dart';
 import '../../state/app_scope.dart';
 import '../home/home_screen.dart';
 import '../people/people_screen.dart';
@@ -23,12 +26,13 @@ const _tabs = [
 class AppShell extends StatefulWidget {
   const AppShell({
     super.key, this.initialIndex = 0, this.homeBuilder, this.peopleBuilder,
-    this.planBuilder, this.profileBuilder, this.onQuickAdd,
+    this.planBuilder, this.profileBuilder, this.onQuickAdd, this.updaterService,
   });
 
   final int initialIndex;
   final WidgetBuilder? homeBuilder, peopleBuilder, planBuilder, profileBuilder;
   final VoidCallback? onQuickAdd;
+  final AppUpdaterService? updaterService;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -39,6 +43,31 @@ class _AppShellState extends State<AppShell> with SingleTickerProviderStateMixin
   late final AnimationController _anim = AnimationController(vsync: this, duration: SaldoMotion.fast, value: 1.0);
   late final Animation<double> _fade = Tween(begin: 0.72, end: 1.0).animate(CurvedAnimation(parent: _anim, curve: SaldoMotion.curve));
   late final Animation<Offset> _slide = Tween(begin: const Offset(0, 0.015), end: Offset.zero).animate(CurvedAnimation(parent: _anim, curve: SaldoMotion.curve));
+  static bool _checkedUpdateThisSession = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final updater = widget.updaterService ?? AppUpdaterService();
+    if ((widget.updaterService != null || (!_checkedUpdateThisSession && updater.supportsInAppInstall))) {
+      _checkedUpdateThisSession = true;
+      unawaited(_checkAutoUpdate(updater));
+    }
+  }
+
+  Future<void> _checkAutoUpdate(AppUpdaterService updater) async {
+    try {
+      final info = await updater.checkForUpdate();
+      if (!mounted || !info.isNewer || info.downloadUri == null) return;
+      await showSaldoSheet<void>(
+        context: context,
+        title: 'Saldo v${info.version} is ready',
+        builder: (_) => _AutoUpdateSheetBody(updater: updater, info: info),
+      );
+    } catch (_) {
+      // Stay silent offline.
+    }
+  }
 
   @override
   void dispose() {
@@ -258,4 +287,53 @@ class _DesktopRail extends StatelessWidget {
       ),
     );
   }
+}
+
+class _AutoUpdateSheetBody extends StatefulWidget {
+  const _AutoUpdateSheetBody({required this.updater, required this.info});
+  final AppUpdaterService updater;
+  final AppUpdateInfo info;
+  @override
+  State<_AutoUpdateSheetBody> createState() => _AutoUpdateSheetBodyState();
+}
+
+class _AutoUpdateSheetBodyState extends State<_AutoUpdateSheetBody> {
+  bool _busy = false, _needsPerm = false;
+  double? _progress;
+  String? _status;
+
+  Future<void> _run() async {
+    if (_busy) return;
+    setState(() { _busy = true; _progress = _needsPerm ? 1.0 : 0.0; _status = null; });
+    final res = _needsPerm
+        ? await widget.updater.installDownloaded(widget.info)
+        : await widget.updater.downloadAndInstall(widget.info, onProgress: (p) { if (mounted) setState(() => _progress = p >= 0 ? p : null); });
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _needsPerm = res.status == UpdateInstallStatus.needsPermission;
+      _status = res.status == UpdateInstallStatus.launched ? 'Installer opened — tap Update to finish.' : res.message;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text('Downloads and verifies the latest build inside Saldo with your data intact.', style: Theme.of(context).textTheme.bodyMedium),
+        if (_busy) ...[
+          const SizedBox(height: 14),
+          ClipRRect(borderRadius: BorderRadius.circular(999), child: LinearProgressIndicator(value: _progress, minHeight: 6, backgroundColor: SaldoColors.surfaceMuted, valueColor: const AlwaysStoppedAnimation(SaldoColors.emerald))),
+          const SizedBox(height: 6),
+          Text(_progress != null ? 'Downloading (${(_progress! * 100).round()}%)...' : 'Downloading...', style: SaldoText.numeral(const TextStyle(fontSize: 12, color: SaldoColors.inkMuted))),
+        ],
+        if (_status != null) ...[
+          const SizedBox(height: 10),
+          Semantics(liveRegion: true, child: Text(_status!, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: SaldoColors.emerald))),
+        ],
+        const SizedBox(height: 16),
+        Row(children: [
+          Expanded(child: OutlinedButton(onPressed: _busy ? null : () => Navigator.of(context).pop(), child: const Text('Later'))),
+          const SizedBox(width: 10),
+          Expanded(child: FilledButton(onPressed: _busy ? null : _run, child: Text(_needsPerm ? 'Install update' : 'Update now'))),
+        ]),
+      ]);
 }

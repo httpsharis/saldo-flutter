@@ -4,10 +4,10 @@ library;
 /// Reads compile-time `--dart-define` / `--dart-define-from-file` values.
 abstract final class AppConfig {
   /// Application semantic version matching `pubspec.yaml`.
-  static const String appVersion = '1.0.0';
+  static const String appVersion = '1.0.1';
 
   /// Application build number matching `pubspec.yaml`.
-  static const int appBuildNumber = 1;
+  static const int appBuildNumber = 2;
 
   /// Default Firebase project identifier for Saldo v3.
   static const String firebaseProjectId = String.fromEnvironment(

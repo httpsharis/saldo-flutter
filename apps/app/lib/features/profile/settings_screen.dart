@@ -1,17 +1,15 @@
 /// Minimalist Fold × Saldo° Settings screen with preferences, reminders, backups, updates, and account.
 library;
 
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/config.dart';
 import '../../core/money.dart';
 import '../../core/theme.dart';
 import '../../data/local_store.dart';
+import '../../data/services/app_updater_service.dart';
 import '../../data/services/notification_service.dart';
 import '../../state/app_scope.dart';
 import '../../state/auth_controller.dart';
@@ -23,16 +21,17 @@ import '../home/entry_sheets.dart';
 /// Essentials-only Settings screen pushed from [ProfileScreen].
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
-    super.key, this.notificationService, this.httpClient, this.localStore,
+    super.key, this.notificationService, this.httpClient, this.localStore, this.updaterService,
     this.currentVersion = AppConfig.appVersion, this.currentBuildNumber = AppConfig.appBuildNumber,
   });
 
-  static const String updateCheckUrl = 'https://saldo-finance-iota.vercel.app/version.json';
+  static const String updateCheckUrl = AppUpdaterService.manifestUrl;
   static const List<String> supportedCurrencies = ['PKR', 'USD', 'EUR', 'GBP', 'AED', 'SAR', 'INR', 'CAD'];
 
   final NotificationService? notificationService;
   final http.Client? httpClient;
   final LocalStore? localStore;
+  final AppUpdaterService? updaterService;
   final String currentVersion;
   final int currentBuildNumber;
 
@@ -42,10 +41,12 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   late final NotificationService _notifications = widget.notificationService ?? NotificationService();
+  late final AppUpdaterService _updater = widget.updaterService ?? AppUpdaterService(httpClient: widget.httpClient);
   ReminderSettings _reminders = const ReminderSettings();
-  bool _checkingUpdate = false, _updateAvailable = false;
+  bool _checkingUpdate = false, _installingUpdate = false, _needsInstallPermission = false;
+  double? _downloadProgress;
   String? _updateStatus;
-  Uri? _downloadUri;
+  AppUpdateInfo? _availableUpdate;
 
   @override
   void initState() { super.initState(); _loadReminders(); }
@@ -113,26 +114,35 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _checkUpdates() async {
-    if (_checkingUpdate) return;
-    setState(() { _checkingUpdate = true; _updateStatus = null; _updateAvailable = false; _downloadUri = null; });
-    final client = widget.httpClient ?? http.Client(), ownsClient = widget.httpClient == null;
+    if (_checkingUpdate || _installingUpdate) return;
+    setState(() { _checkingUpdate = true; _updateStatus = null; _availableUpdate = null; _needsInstallPermission = false; _downloadProgress = null; });
     try {
-      final res = await client.get(Uri.parse(SettingsScreen.updateCheckUrl));
-      if (res.statusCode != 200) throw const FormatException('Unavailable');
-      final map = Map<String, Object?>.from(jsonDecode(res.body) as Map);
-      final remoteVer = map['version']?.toString().trim() ?? widget.currentVersion;
-      final remoteBuild = (map['buildNumber'] as num?)?.toInt() ?? 0;
-      final rawUrl = (map['apkUrl'] ?? map['downloadUrl'] ?? map['url'])?.toString().trim() ?? '';
-      final isNewer = _isNewerVersion(remoteVer, widget.currentVersion) || remoteBuild > widget.currentBuildNumber;
+      final info = await _updater.checkForUpdate(currentVersion: widget.currentVersion, currentBuildNumber: widget.currentBuildNumber);
       if (!mounted) return;
       setState(() {
-        _checkingUpdate = false; _updateAvailable = isNewer;
-        _updateStatus = isNewer ? 'Update available (v$remoteVer)' : 'Up to date';
-        _downloadUri = rawUrl.isEmpty ? null : Uri.parse(SettingsScreen.updateCheckUrl).resolve(rawUrl);
+        _checkingUpdate = false;
+        _availableUpdate = info.isNewer ? info : null;
+        _updateStatus = info.isNewer ? 'Update available (v${info.version})' : 'Up to date';
       });
     } catch (_) {
       if (mounted) setState(() { _checkingUpdate = false; _updateStatus = 'Could not check for updates'; });
-    } finally { if (ownsClient) client.close(); }
+    }
+  }
+
+  Future<void> _installUpdate() async {
+    final info = _availableUpdate;
+    if (info == null || _installingUpdate) return;
+    setState(() { _installingUpdate = true; _downloadProgress = _needsInstallPermission ? 1.0 : 0.0; });
+    final res = _needsInstallPermission
+        ? await _updater.installDownloaded(info)
+        : await _updater.downloadAndInstall(info, onProgress: (p) { if (mounted) setState(() => _downloadProgress = p >= 0 ? p : null); });
+    if (!mounted) return;
+    setState(() {
+      _installingUpdate = false;
+      _needsInstallPermission = res.status == UpdateInstallStatus.needsPermission;
+      if (res.status == UpdateInstallStatus.launched) { _updateStatus = 'Installer opened — tap Update to finish'; }
+      else if (res.message != null) { _updateStatus = res.message; }
+    });
   }
 
   Future<void> _confirmSignOut(AuthController auth) async {
@@ -212,13 +222,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     Text('Saldo v${widget.currentVersion}', style: SaldoText.numeral(const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: SaldoColors.ink))),
                     const SizedBox(height: 2),
                     if (_checkingUpdate) const SaldoSkeleton(width: 120, height: 14, radius: 8)
-                    else Text(_updateStatus ?? 'Check for newer releases', style: TextStyle(fontSize: 12.5, fontWeight: _updateAvailable ? FontWeight.w600 : FontWeight.w400, color: _updateAvailable ? SaldoColors.emerald : SaldoColors.inkMuted)),
+                    else Semantics(liveRegion: true, child: Text(_updateStatus ?? 'Checks automatically on launch', style: TextStyle(fontSize: 12.5, fontWeight: _availableUpdate != null ? FontWeight.w600 : FontWeight.w400, color: _availableUpdate != null ? SaldoColors.emerald : SaldoColors.inkMuted))),
                   ])),
-                  saldoPill('Check', active: false, onTap: _checkingUpdate ? null : _checkUpdates),
+                  saldoPill('Check', active: false, onTap: (_checkingUpdate || _installingUpdate) ? null : _checkUpdates),
                 ]),
-                if (_updateAvailable && _downloadUri != null) ...[
+                if (_installingUpdate) ...[
                   const SizedBox(height: 12),
-                  FilledButton.icon(onPressed: () => launchUrl(_downloadUri!, mode: LaunchMode.externalApplication), icon: const Icon(Icons.download_rounded, size: 18), label: const Text('Download update')),
+                  ClipRRect(borderRadius: BorderRadius.circular(999), child: LinearProgressIndicator(value: _downloadProgress, minHeight: 6, backgroundColor: SaldoColors.surfaceMuted, valueColor: const AlwaysStoppedAnimation(SaldoColors.emerald))),
+                  const SizedBox(height: 6),
+                  Text(_downloadProgress != null ? 'Downloading verified update (${(_downloadProgress! * 100).round()}%)...' : 'Downloading verified update...', style: SaldoText.numeral(const TextStyle(fontSize: 12, color: SaldoColors.inkMuted))),
+                ],
+                if (_availableUpdate != null && !_installingUpdate) ...[
+                  const SizedBox(height: 12),
+                  FilledButton.icon(
+                    onPressed: _installUpdate,
+                    icon: const Icon(Icons.system_update_rounded, size: 18),
+                    label: Text(_needsInstallPermission ? 'Install downloaded update' : (_updater.supportsInAppInstall ? 'Update now' : 'Download update')),
+                  ),
                 ],
               ]),
               _section('Account', [
@@ -257,15 +277,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ]),
         ),
       );
-
-  static bool _isNewerVersion(String remote, String current) {
-    final r = remote.split('.').map((p) => int.tryParse(p) ?? 0).toList(), c = current.split('.').map((p) => int.tryParse(p) ?? 0).toList();
-    for (var i = 0; i < (r.length > c.length ? r.length : c.length); i++) {
-      final rv = i < r.length ? r[i] : 0, cv = i < c.length ? c[i] : 0;
-      if (rv != cv) return rv > cv;
-    }
-    return false;
-  }
 }
 
 class _ImportJsonDialog extends StatefulWidget {

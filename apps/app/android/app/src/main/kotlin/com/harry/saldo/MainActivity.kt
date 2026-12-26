@@ -18,6 +18,7 @@ import java.io.ByteArrayOutputStream
 
 class MainActivity : FlutterActivity() {
     private var deepLinkChannel: MethodChannel? = null
+    private var appUpdater: AppUpdater? = null
     private var pendingPermissionResult: MethodChannel.Result? = null
     private var pendingMediaResult: MethodChannel.Result? = null
 
@@ -140,6 +141,19 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+
+        val updaterChannel = MethodChannel(messenger, "saldo/updater")
+        val updater = AppUpdater(this, updaterChannel)
+        appUpdater = updater
+        updaterChannel.setMethodCallHandler { call, result ->
+            updater.handle(call, result)
+        }
+    }
+
+    override fun onDestroy() {
+        appUpdater?.dispose()
+        appUpdater = null
+        super.onDestroy()
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
