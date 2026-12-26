@@ -167,6 +167,24 @@ abstract final class Money {
     );
   }
 
+  /// Evaluates a basic arithmetic expression (e.g. `"1200+350"`, `"500*2-100"`)
+  /// into exact integer minor units for [currency], or `null` if invalid.
+  static int? evaluateExpression(String raw, {String currency = 'PKR'}) {
+    var s = raw.replaceAll('×', '*').replaceAll('÷', '/').replaceAll(',', '').trim();
+    while (s.isNotEmpty && '+-*/'.contains(s[s.length - 1])) {
+      s = s.substring(0, s.length - 1).trimRight();
+    }
+    if (s.isEmpty) return null;
+    final hasOp = RegExp(r'[+\-*/()]').hasMatch(s.startsWith('-') || s.startsWith('+') ? s.substring(1) : s);
+    if (!hasOp) return parseToMinor(s, currency: currency);
+    final parser = _ExprParser(s);
+    final val = parser.parseExpr();
+    if (val == null || parser.hasMore || !val.isFinite || val.isNaN) return null;
+    final scaled = val * minorScale(currency);
+    if (!scaled.isFinite || scaled.abs() > 9007199254740991) return null;
+    return scaled.round();
+  }
+
   static (bool?, String) _stripSign(String value) {
     if (value.startsWith('-')) return (true, value.substring(1).trim());
     if (value.startsWith('+')) return (false, value.substring(1).trim());
@@ -183,5 +201,69 @@ abstract final class Money {
       if (lower.endsWith(tokenLower)) return value.substring(0, value.length - token.length);
     }
     return value;
+  }
+}
+
+class _ExprParser {
+  _ExprParser(this.s);
+  final String s;
+  int i = 0;
+
+  bool get hasMore { _ws(); return i < s.length; }
+  void _ws() { while (i < s.length && s[i].trim().isEmpty) { i++; } }
+
+  double? parseExpr() {
+    var left = _term();
+    if (left == null) return null;
+    while (true) {
+      _ws();
+      if (i >= s.length || (s[i] != '+' && s[i] != '-')) break;
+      final op = s[i++];
+      final right = _term();
+      if (right == null) return null;
+      left = op == '+' ? left! + right : left! - right;
+    }
+    return left;
+  }
+
+  double? _term() {
+    var left = _factor();
+    if (left == null) return null;
+    while (true) {
+      _ws();
+      if (i >= s.length || (s[i] != '*' && s[i] != '/')) break;
+      final op = s[i++];
+      final right = _factor();
+      if (right == null || (op == '/' && right == 0)) return null;
+      left = op == '*' ? left! * right : left! / right;
+    }
+    return left;
+  }
+
+  double? _factor() {
+    _ws();
+    if (i >= s.length) return null;
+    if (s[i] == '+' || s[i] == '-') {
+      final neg = s[i++] == '-';
+      final v = _factor();
+      return v == null ? null : (neg ? -v : v);
+    }
+    if (s[i] == '(') {
+      i++;
+      final v = parseExpr();
+      _ws();
+      if (v == null || i >= s.length || s[i] != ')') return null;
+      i++;
+      return v;
+    }
+    final start = i;
+    var digits = false, dot = false;
+    while (i < s.length) {
+      final c = s.codeUnitAt(i);
+      if (c >= 48 && c <= 57) { digits = true; i++; }
+      else if (c == 46 && !dot) { dot = true; i++; }
+      else { break; }
+    }
+    return digits ? double.tryParse(s.substring(start, i)) : null;
   }
 }

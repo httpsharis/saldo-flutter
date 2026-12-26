@@ -6,6 +6,9 @@ import 'package:flutter/material.dart';
 import '../../core/money.dart';
 import '../../core/theme.dart';
 import '../../state/app_scope.dart';
+import '../home/home_screen.dart';
+import '../planning/plan_screen.dart';
+import '../quick_add/quick_add_sheet.dart';
 
 const _tabs = [
   (label: 'Home', icon: Icons.home_outlined, active: Icons.home_rounded),
@@ -51,27 +54,21 @@ class _AppShellState extends State<AppShell> with SingleTickerProviderStateMixin
     }
   }
 
-  void _handleQuickAdd() {
-    if (widget.onQuickAdd != null) return widget.onQuickAdd!();
-    showSaldoSheet<void>(
-      context: context, title: 'Quick add',
-      builder: (_) => const SaldoEmptyState(
-        icon: Icons.bolt_rounded, title: 'Quick entry ready',
-        subtitle: 'Record expenses, income, transfers, or split tabs in seconds.',
-      ),
-    );
+  void _handleQuickAdd([QuickAddMode mode = QuickAddMode.expense]) {
+    if (widget.onQuickAdd != null && mode == QuickAddMode.expense) return widget.onQuickAdd!();
+    showQuickAddSheet(context, initialMode: mode);
   }
 
   Widget _buildContent(BuildContext context) {
     final pages = [
-      widget.homeBuilder?.call(context) ?? const _TabPlaceholder(title: 'Home', icon: Icons.account_balance_wallet_outlined, emptyTitle: 'Your money at a glance', emptySubtitle: 'Recent activity, wallets, and smart search appear here.'),
+      widget.homeBuilder?.call(context) ?? HomeScreen(onOpenPeople: () => _selectTab(1), onOpenSplit: () => _handleQuickAdd(QuickAddMode.split)),
       widget.peopleBuilder?.call(context) ?? const _TabPlaceholder(title: 'People', icon: Icons.people_outline_rounded, emptyTitle: 'Shared tabs and groups', emptySubtitle: 'Track 1-on-1 tabs and group bills without cluttering your wallets.'),
-      widget.planBuilder?.call(context) ?? const _TabPlaceholder(title: 'Plan', icon: Icons.pie_chart_outline_rounded, emptyTitle: 'Budgets and recurring plans', emptySubtitle: 'Set calm monthly spending caps and keep recurring bills on schedule.'),
+      widget.planBuilder?.call(context) ?? const PlanScreen(),
       widget.profileBuilder?.call(context) ?? const _TabPlaceholder(title: 'Profile', icon: Icons.person_outline_rounded, emptyTitle: 'Insights and preferences', emptySubtitle: 'Review monthly recaps, sync status, and account settings.'),
     ];
     return FadeTransition(
       opacity: _fade,
-      child: SlideTransition(position: _slide, child: IndexedStack(index: _index, children: pages)),
+      child: SlideTransition(position: _slide, child: IndexedStack(index: _index, sizing: StackFit.expand, children: pages)),
     );
   }
 
@@ -117,6 +114,7 @@ class _MobileBottomBar extends StatelessWidget {
               _mobileItem(1),
               Expanded(
                 child: Center(
+                  heightFactor: 1,
                   child: SaldoPressable(
                     onTap: onQuickAdd, semanticLabel: 'Quick add', excludeSemantics: true,
                     child: Container(
