@@ -417,16 +417,13 @@ class FirebaseRestGateway implements BackendGateway {
       });
     }
     final res = await _authedRequest('POST', '$_docsBaseUrl:commit', jsonBody: {'writes': writes});
-    if (res.statusCode == 409) return;
-    if (res.statusCode == 400) {
+    if (res.statusCode == 409 || res.statusCode == 400) {
       final errObj = _tryDecode(res.body)['error'];
       final status = (errObj is Map ? errObj['status']?.toString() : '')?.toUpperCase() ?? '';
       final msg = (errObj is Map ? errObj['message']?.toString() : '')?.toLowerCase() ?? '';
       if (status == 'ALREADY_EXISTS' || msg.contains('already exists')) return;
-      if (status == 'FAILED_PRECONDITION') {
-        final check = await _authedRequest('GET', '$_docsBaseUrl/users/$uid/journal/${entry.id}');
-        if (check.statusCode == 200) return;
-      }
+      final check = await _authedRequest('GET', '$_docsBaseUrl/users/$uid/journal/${entry.id}');
+      if (check.statusCode == 200) return;
     }
     _throwIfError(res);
   }

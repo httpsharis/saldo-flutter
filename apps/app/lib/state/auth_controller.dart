@@ -127,8 +127,9 @@ class AuthController extends ChangeNotifier {
 
   Future<void> signOut() async {
     final wasGuest = _state.isGuest;
-    _authGen += 1;
+    final gen = ++_authGen;
     await _people?.reset();
+    if (gen != _authGen || _disposed) return;
     _ledger?.reset();
     if (!wasGuest) {
       try {
@@ -137,8 +138,10 @@ class AuthController extends ChangeNotifier {
         // Proceed with local sign-out even when offline.
       }
     }
+    if (gen != _authGen || _disposed) return;
     await _store.saveGuestMode(false);
     await _store.saveSession(null);
+    if (gen != _authGen || _disposed) return;
     _state = AuthState.signedOut(lastAuthMethod: _state.lastAuthMethod);
     _notify();
   }
@@ -213,10 +216,12 @@ class AuthController extends ChangeNotifier {
       final queue = await _store.loadQueue(session.uid);
       if (gen != _authGen || _disposed) return;
 
-      final effective = LocalStore.reconcileSnapshotWithQueue(
-        merged?.snapshot ?? base ?? const PersonalSnapshot.empty(),
-        queue,
-      );
+      final candidate = merged?.snapshot ?? base ?? const PersonalSnapshot.empty();
+      // Only replay unacknowledged mutations onto a fresh remote snapshot;
+      // local cache already reflects pending mutations.
+      final effective = remote != null
+          ? LocalStore.reconcileSnapshotWithQueue(candidate, queue)
+          : candidate;
       await _ledger?.hydrate(session.uid, snapshotOverride: effective);
       await _people?.hydrate(session.uid, snapshotOverride: effective);
       if (gen != _authGen || _disposed) return;

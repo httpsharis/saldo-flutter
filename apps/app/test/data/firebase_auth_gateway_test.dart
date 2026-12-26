@@ -357,10 +357,19 @@ void main() {
         if (commitAttempt == 1) {
           return http.Response('{"writeResults":[{}]}', 200);
         }
+        if (commitAttempt == 2) {
+          return http.Response(
+            '{"error":{"status":"ALREADY_EXISTS","message":"Document already exists"}}',
+            409,
+          );
+        }
         return http.Response(
-          '{"error":{"status":"ALREADY_EXISTS","message":"Document already exists"}}',
+          '{"error":{"status":"ABORTED","message":"Too much contention"}}',
           409,
         );
+      }
+      if (request.method == 'GET' && request.url.path.contains('/journal/exp-idem-1')) {
+        return http.Response('{"error":{"status":"NOT_FOUND"}}', 404);
       }
       return http.Response('{}', 200);
     });
@@ -395,13 +404,23 @@ void main() {
       accountDeltasMinor: const {'w-1': -50000},
       rollupDelta: null,
     );
-    // Retry must succeed cleanly without throwing or double-applying.
+    // 409 ALREADY_EXISTS succeeds idempotently.
     await gateway.commitJournalBatch(
       uid: 'uid-idem',
       entry: entry,
       accountDeltasMinor: const {'w-1': -50000},
       rollupDelta: null,
     );
-    expect(commitAttempt, 2);
+    // 409 ABORTED with GET 404 must throw BackendException so queue retries.
+    await expectLater(
+      gateway.commitJournalBatch(
+        uid: 'uid-idem',
+        entry: entry,
+        accountDeltasMinor: const {'w-1': -50000},
+        rollupDelta: null,
+      ),
+      throwsA(isA<BackendException>()),
+    );
+    expect(commitAttempt, 3);
   });
 }

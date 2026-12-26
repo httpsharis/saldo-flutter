@@ -495,4 +495,79 @@ void main() {
     expect(people.state.contacts, isEmpty);
     expect(people.state.sharedTabs, isEmpty);
   });
+
+  test('offline_restart_and_guest_merge_preserve_post_expense_wallet_balance', () async {
+    final prefs = LocalPrefs();
+    final store = LocalStore(prefs: prefs);
+    final gateway = _OfflineAfterFetchFakeBackend();
+    final ledger = LedgerController(gateway: gateway, store: store);
+    final people = PeopleController(gateway: gateway, store: store, ledger: ledger);
+    final auth = AuthController(gateway: gateway, store: store, ledger: ledger, people: people);
+    addTearDown(() {
+      gateway.dispose();
+      auth.dispose();
+      ledger.dispose();
+      people.dispose();
+    });
+
+    // Guest onboarding + expense: 500,000 - 30,000 = 470,000.
+    await auth.continueAsGuest();
+    await ledger.completeOnboarding(
+      currency: 'PKR',
+      monthStartDay: 1,
+      weekStartDay: 'Monday',
+      wallets: const [
+        LedgerAccount(
+          id: 'w-guest',
+          name: 'Cash',
+          accountClass: AccountClass.asset,
+          balanceMinor: 500000,
+          isPrimary: true,
+        ),
+      ],
+    );
+    await ledger.addExpense(
+      amountMinor: 30000,
+      category: 'Food',
+      memo: 'Samosa',
+      walletId: 'w-guest',
+    );
+    expect(ledger.state.accounts.single.balanceMinor, 470000);
+
+    // Guest signs in while remote returns empty snapshot -> balance must stay 470,000 (not 500,000).
+    await auth.signInWithEmail('haris@saldo.app', 'pass1234');
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(
+      ledger.state.accounts.firstWhere((a) => a.id == 'w-guest').balanceMinor,
+      470000,
+    );
+
+    // Cold offline restart (remote fetch throws) must also keep 470,000.
+    gateway.failFetch = true;
+    final ledger2 = LedgerController(gateway: gateway, store: store);
+    final people2 = PeopleController(gateway: gateway, store: store, ledger: ledger2);
+    final auth2 = AuthController(gateway: gateway, store: store, ledger: ledger2, people: people2);
+    addTearDown(() {
+      auth2.dispose();
+      ledger2.dispose();
+      people2.dispose();
+    });
+    await auth2.initialize();
+    expect(
+      ledger2.state.accounts.firstWhere((a) => a.id == 'w-guest').balanceMinor,
+      470000,
+    );
+  });
+}
+
+class _OfflineAfterFetchFakeBackend extends _FakeBackend {
+  bool failFetch = false;
+
+  @override
+  Future<PersonalSnapshot> fetchPersonalSnapshot(String uid) async {
+    if (failFetch) {
+      throw const BackendException('Offline', isNetworkError: true);
+    }
+    return super.fetchPersonalSnapshot(uid);
+  }
 }

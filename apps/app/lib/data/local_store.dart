@@ -218,65 +218,76 @@ class LocalStore {
   Future<({PersonalSnapshot snapshot, List<PendingMutation> queue})?> mergeGuestIntoUser(
     String uid, {
     PersonalSnapshot? baseUserSnapshot,
-  }) =>
-      _withLock(
-        _queueLocks,
-        'offline',
-        () => _withLock(_queueLocks, uid, () async {
-          if (uid.trim().isEmpty || uid == 'offline') return null;
-          final guestSnap = await loadSnapshot('offline');
-          final guestQueue = await loadQueue('offline');
-          if (guestSnap == null && guestQueue.isEmpty) return null;
+  }) {
+    if (uid.trim().isEmpty || uid == 'offline') return Future.value(null);
+    final first = 'offline'.compareTo(uid) <= 0 ? 'offline' : uid;
+    final second = first == 'offline' ? uid : 'offline';
+    return _withLock(
+      _snapshotLocks,
+      first,
+      () => _withLock(
+        _snapshotLocks,
+        second,
+        () => _withLock(
+          _queueLocks,
+          first,
+          () => _withLock(_queueLocks, second, () async {
+            final guestSnap = await loadSnapshot('offline');
+            final guestQueue = await loadQueue('offline');
+            if (guestSnap == null && guestQueue.isEmpty) return null;
 
-          final userSnap =
-              baseUserSnapshot ?? await loadSnapshot(uid) ?? const PersonalSnapshot.empty();
-          final mergedSnap = guestSnap == null
-              ? userSnap
-              : PersonalSnapshot(
-                  accounts: _mergeById(userSnap.accounts, guestSnap.accounts, (a) => a.id),
-                  counterparties: _mergeById(
-                    userSnap.counterparties,
-                    guestSnap.counterparties,
-                    (c) => c.id,
-                  ),
-                  entries: _mergeById(userSnap.entries, guestSnap.entries, (e) => e.id),
-                  budgets: _mergeById(userSnap.budgets, guestSnap.budgets, (b) => b.id),
-                  subscriptions: _mergeById(
-                    userSnap.subscriptions,
-                    guestSnap.subscriptions,
-                    (s) => s.id,
-                  ),
-                  groups: _mergeById(userSnap.groups, guestSnap.groups, (g) => g.id),
-                  rollups: _sumRollups(userSnap.rollups, guestSnap.rollups),
-                  currency:
-                      userSnap.onboardingCompleted ? userSnap.currency : guestSnap.currency,
-                  monthStartDay: userSnap.onboardingCompleted
-                      ? userSnap.monthStartDay
-                      : guestSnap.monthStartDay,
-                  weekStartDay: userSnap.onboardingCompleted
-                      ? userSnap.weekStartDay
-                      : guestSnap.weekStartDay,
-                  onboardingCompleted:
-                      userSnap.onboardingCompleted || guestSnap.onboardingCompleted,
-                );
+            final userSnap =
+                baseUserSnapshot ?? await loadSnapshot(uid) ?? const PersonalSnapshot.empty();
+            final mergedSnap = guestSnap == null
+                ? userSnap
+                : PersonalSnapshot(
+                    accounts: _mergeById(userSnap.accounts, guestSnap.accounts, (a) => a.id),
+                    counterparties: _mergeById(
+                      userSnap.counterparties,
+                      guestSnap.counterparties,
+                      (c) => c.id,
+                    ),
+                    entries: _mergeById(userSnap.entries, guestSnap.entries, (e) => e.id),
+                    budgets: _mergeById(userSnap.budgets, guestSnap.budgets, (b) => b.id),
+                    subscriptions: _mergeById(
+                      userSnap.subscriptions,
+                      guestSnap.subscriptions,
+                      (s) => s.id,
+                    ),
+                    groups: _mergeById(userSnap.groups, guestSnap.groups, (g) => g.id),
+                    rollups: _sumRollups(userSnap.rollups, guestSnap.rollups),
+                    currency:
+                        userSnap.onboardingCompleted ? userSnap.currency : guestSnap.currency,
+                    monthStartDay: userSnap.onboardingCompleted
+                        ? userSnap.monthStartDay
+                        : guestSnap.monthStartDay,
+                    weekStartDay: userSnap.onboardingCompleted
+                        ? userSnap.weekStartDay
+                        : guestSnap.weekStartDay,
+                    onboardingCompleted:
+                        userSnap.onboardingCompleted || guestSnap.onboardingCompleted,
+                  );
 
-          final userQueue = await loadQueue(uid);
-          final synthetic = guestSnap == null
-              ? const <PendingMutation>[]
-              : _synthesizeMissingMigrations(guestSnap, [...userQueue, ...guestQueue]);
-          final mergedQueue = _mergeById(
-            userQueue,
-            [...synthetic, ...guestQueue],
-            (m) => m.id,
-          );
-          await _writeSnapshotRaw(uid, mergedSnap);
-          await _writeQueueRaw(uid, mergedQueue);
-          await _prefs.remove('${_snapshotPrefix}offline');
-          await _prefs.remove('${_queuePrefix}offline');
-          await _prefs.remove('${LocalPrefsKeys.ledgerSnapshotPrefix}offline');
-          return (snapshot: mergedSnap, queue: mergedQueue);
-        }),
-      );
+            final userQueue = await loadQueue(uid);
+            final synthetic = guestSnap == null
+                ? const <PendingMutation>[]
+                : _synthesizeMissingMigrations(guestSnap, [...userQueue, ...guestQueue]);
+            final mergedQueue = _mergeById(
+              userQueue,
+              [...synthetic, ...guestQueue],
+              (m) => m.id,
+            );
+            await _writeSnapshotRaw(uid, mergedSnap);
+            await _writeQueueRaw(uid, mergedQueue);
+            await _prefs.remove('${_snapshotPrefix}offline');
+            await _prefs.remove('${_queuePrefix}offline');
+            await _prefs.remove('${LocalPrefsKeys.ledgerSnapshotPrefix}offline');
+            return (snapshot: mergedSnap, queue: mergedQueue);
+          }),
+        ),
+      ),
+    );
+  }
 
   /// Applies unacknowledged local mutations onto [base] so offline changes survive remote refresh.
   static PersonalSnapshot reconcileSnapshotWithQueue(
@@ -296,17 +307,46 @@ class LocalStore {
     var weekStartDay = base.weekStartDay;
     var onboardingCompleted = base.onboardingCompleted;
 
+    final appliedAccountIds = <String>{
+      for (final e in base.entries)
+        for (final p in e.postings)
+          if (p.accountClass == AccountClass.asset || p.accountClass == AccountClass.liability)
+            p.accountId,
+    };
+    final appliedContactIds = <String>{
+      for (final e in base.entries)
+        for (final p in e.postings)
+          if (p.accountClass == AccountClass.counterparty)
+            p.counterpartyId ?? p.accountId.replaceFirst('person:', ''),
+    };
+
     for (final m in queue) {
       final p = m.payload;
       switch (m.kind) {
         case 'upsertAccount':
-          accounts = _upsertModel(accounts, LedgerAccount.fromJson(p), (a) => a.id);
+          final incoming = LedgerAccount.fromJson(p);
+          final idx = accounts.indexWhere((a) => a.id == incoming.id);
+          final keepBalance = idx != -1 && appliedAccountIds.contains(incoming.id);
+          accounts = _upsertModel(
+            accounts,
+            keepBalance ? incoming.copyWith(balanceMinor: accounts[idx].balanceMinor) : incoming,
+            (a) => a.id,
+          );
         case 'upsertBudget':
           budgets = _upsertModel(budgets, BudgetLimit.fromJson(p), (b) => b.id);
         case 'upsertSubscription':
           subscriptions = _upsertModel(subscriptions, RecurringPlan.fromJson(p), (s) => s.id);
         case 'upsertContact':
-          counterparties = _upsertModel(counterparties, Counterparty.fromJson(p), (c) => c.id);
+          final incoming = Counterparty.fromJson(p);
+          final idx = counterparties.indexWhere((c) => c.id == incoming.id);
+          final keepBalance = idx != -1 && appliedContactIds.contains(incoming.id);
+          counterparties = _upsertModel(
+            counterparties,
+            keepBalance
+                ? incoming.copyWith(balanceMinor: counterparties[idx].balanceMinor)
+                : incoming,
+            (c) => c.id,
+          );
         case 'upsertGroup':
           groups = _upsertModel(groups, SharedGroup.fromJson(p), (g) => g.id);
         case 'upsertProfile':
