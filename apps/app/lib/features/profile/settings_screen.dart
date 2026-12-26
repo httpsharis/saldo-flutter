@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/config.dart';
 import '../../core/money.dart';
 import '../../core/theme.dart';
 import '../../data/local_store.dart';
@@ -23,7 +24,7 @@ import '../home/entry_sheets.dart';
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
     super.key, this.notificationService, this.httpClient, this.localStore,
-    this.currentVersion = '1.0.0', this.currentBuildNumber = 1,
+    this.currentVersion = AppConfig.appVersion, this.currentBuildNumber = AppConfig.appBuildNumber,
   });
 
   static const String updateCheckUrl = 'https://saldo-finance-iota.vercel.app/version.json';
@@ -101,8 +102,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     ));
   }
 
-  Future<void> _importJson(LedgerController ledger, PeopleController people) async {
-    final ok = await showDialog<bool>(context: context, builder: (_) => _ImportJsonDialog(store: widget.localStore ?? LocalStore(), ledger: ledger, people: people));
+  Future<void> _importJson(AuthController auth, LedgerController ledger, PeopleController people) async {
+    final ok = await showDialog<bool>(context: context, builder: (_) => _ImportJsonDialog(store: widget.localStore ?? LocalStore(), auth: auth, ledger: ledger, people: people));
     if (ok == true && mounted) _snack('Backup restored');
   }
 
@@ -192,7 +193,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               _section('Data & backups', [
                 _rowTile(icon: Icons.data_object_rounded, title: 'Export JSON backup', subtitle: 'Copy full snapshot to clipboard', onTap: () => _exportJson(ledger)),
                 const Divider(height: 12),
-                _rowTile(icon: Icons.upload_file_outlined, title: 'Import JSON backup', subtitle: 'Restore wallets, entries & contacts', onTap: () => _importJson(ledger, people)),
+                _rowTile(icon: Icons.upload_file_outlined, title: 'Import JSON backup', subtitle: 'Restore wallets, entries & contacts', onTap: () => _importJson(auth, ledger, people)),
                 const Divider(height: 12),
                 _rowTile(icon: Icons.table_chart_outlined, title: 'Export CSV', subtitle: 'Copy all transactions as CSV', onTap: () => _exportCsv(ledger)),
                 const Divider(height: 12),
@@ -268,8 +269,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
 }
 
 class _ImportJsonDialog extends StatefulWidget {
-  const _ImportJsonDialog({required this.store, required this.ledger, required this.people});
+  const _ImportJsonDialog({required this.store, required this.auth, required this.ledger, required this.people});
   final LocalStore store;
+  final AuthController auth;
   final LedgerController ledger;
   final PeopleController people;
   @override
@@ -288,10 +290,22 @@ class _ImportJsonDialogState extends State<_ImportJsonDialog> {
     if (_busy) return;
     setState(() { _busy = true; _err = null; });
     try {
-      final parsed = widget.store.importJson(_ctrl.text.trim());
-      final scope = widget.ledger.state.scope;
-      await widget.ledger.hydrate(scope, snapshotOverride: parsed.snapshot);
-      await widget.people.hydrate(scope, snapshotOverride: parsed.snapshot);
+      final snap = widget.store.importJson(_ctrl.text.trim()).snapshot, scope = widget.ledger.state.scope;
+      await widget.store.saveSnapshot(scope, snap);
+      await widget.ledger.hydrate(scope, snapshotOverride: snap);
+      await widget.people.hydrate(scope, snapshotOverride: snap);
+      if (!widget.auth.state.isGuest) {
+        final now = DateTime.now().toUtc();
+        await widget.store.enqueue(scope, PendingMutation(id: 'prof_$scope', kind: 'upsertProfile', payload: {'currency': snap.currency, 'monthStartDay': snap.monthStartDay, 'weekStartDay': snap.weekStartDay, 'onboardingCompleted': snap.onboardingCompleted}, createdAt: now));
+        for (final a in snap.accounts) { await widget.store.enqueue(scope, PendingMutation(id: 'acc_${a.id}', kind: 'upsertAccount', payload: a.toJson(), createdAt: now)); }
+        for (final b in snap.budgets) { await widget.store.enqueue(scope, PendingMutation(id: 'bud_${b.id}', kind: 'upsertBudget', payload: b.toJson(), createdAt: now)); }
+        for (final s in snap.subscriptions) { await widget.store.enqueue(scope, PendingMutation(id: 'sub_${s.id}', kind: 'upsertSubscription', payload: s.toJson(), createdAt: now)); }
+        for (final c in snap.counterparties) { await widget.store.enqueue(scope, PendingMutation(id: 'cp_${c.id}', kind: 'upsertContact', payload: c.toJson(), createdAt: now)); }
+        for (final g in snap.groups) { await widget.store.enqueue(scope, PendingMutation(id: 'grp_${g.id}', kind: 'upsertGroup', payload: g.toJson(), createdAt: now)); }
+        for (final e in snap.entries) { await widget.store.enqueue(scope, PendingMutation(id: 'journal_${e.id}', kind: 'journalBatch', payload: {'entry': e.toJson(), 'accountDeltasMinor': const <String, int>{}, 'counterpartyDeltasMinor': const <String, int>{}, 'rollupDelta': null}, createdAt: now)); }
+        await widget.ledger.refreshPendingCount();
+        await widget.ledger.flushPendingSync();
+      }
       if (mounted) Navigator.of(context).pop(true);
     } on FormatException catch (e) { if (mounted) setState(() { _busy = false; _err = e.message; }); }
     catch (_) { if (mounted) setState(() { _busy = false; _err = 'Could not restore this backup.'; }); }
@@ -303,7 +317,7 @@ class _ImportJsonDialogState extends State<_ImportJsonDialog> {
         scrollable: true, title: const Text('Import JSON backup'),
         content: SizedBox(width: 360, child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           TextField(controller: _ctrl, maxLines: 5, decoration: const InputDecoration(hintText: 'Paste exported Saldo JSON backup')),
-          if (_err != null) ...[const SizedBox(height: 8), Text(_err!, style: const TextStyle(fontSize: 12.5, color: SaldoColors.terracotta))],
+          if (_err != null) ...[const SizedBox(height: 8), Semantics(liveRegion: true, child: Text(_err!, style: const TextStyle(fontSize: 12.5, color: SaldoColors.terracotta)))],
         ])),
         actions: [
           TextButton(onPressed: _busy ? null : () => Navigator.of(context).pop(false), child: const Text('Cancel')),

@@ -512,4 +512,55 @@ void main() {
 
     expect(errors, isEmpty, reason: errors.join('\n'));
   });
+
+  testWidgets('PeopleScreen isolates foreign currencies from summary strip and live GroupDetail credits creator and guards foreign wallet undo', (tester) async {
+    final env = await _seed(signedInCloud: true);
+    addTearDown(() { env.auth.dispose(); env.people.dispose(); env.ledger.dispose(); env.gw.dispose(); });
+
+    await env.people.addContact(id: 'c_usd', name: 'Omar', currency: 'USD');
+    await env.people.recordTabCharge(counterpartyId: 'c_usd', amountMinor: 5000, youPaid: true, currency: 'USD', memo: 'USD flight');
+    await env.people.recordTabCharge(counterpartyId: 'c_ali', amountMinor: 100000, youPaid: true, currency: 'PKR', memo: 'PKR tea');
+
+    await tester.pumpWidget(_wrap(env, const Scaffold(body: PeopleScreen())));
+    await tester.pumpAndSettle();
+    expect(find.text('Other currencies shown in list'), findsOneWidget);
+    // Owed to you should be Rs 1,000 (PKR only), not Rs 1,050
+    expect(find.text('Rs 1,050'), findsNothing);
+
+    // Join a live group and append a wallet-backed bill created by u_friend (Bilal)
+    env.gw.seedSharedRecord(
+      SharedRecord(
+        id: 'sgrp_live', kind: 'group', name: 'Skardu Live', currency: 'PKR',
+        memberUids: const ['u_friend'], memberNames: const {'u_friend': 'Bilal'},
+        createdByUid: 'u_friend', ownerUid: 'u_friend', updatedAt: DateTime.now().toUtc(),
+      ),
+      inviteCode: 'SKARDU',
+    );
+    await env.people.acceptInvite('SKARDU');
+    await env.gw.appendSharedEntry(
+      kind: 'group',
+      targetId: 'sgrp_live',
+      entry: JournalEntry(
+        id: 'gbill_bilal', occurredAt: DateTime.now().toUtc(), memo: 'Jeep rental', category: 'Transport',
+        groupId: 'sgrp_live', createdByUid: 'u_friend',
+        postings: [
+          Posting(accountId: 'w_bilal', accountClass: AccountClass.asset, amountMinor: -200000, currency: 'PKR'),
+          Posting(accountId: 'exp:transport', accountClass: AccountClass.expense, amountMinor: 100000, currency: 'PKR'),
+          Posting(accountId: 'person:u_me', accountClass: AccountClass.counterparty, amountMinor: 100000, currency: 'PKR', counterpartyId: 'u_me'),
+        ],
+      ),
+    );
+
+    await tester.pumpWidget(_wrap(env, const GroupDetailScreen(sharedGroupId: 'sgrp_live')));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Bilal paid'), findsOneWidget);
+    expect(find.textContaining('You paid'), findsNothing);
+
+    // Tapping Bilal's wallet-backed bill disables Undo with clear explanation
+    await tester.tap(find.text('Jeep rental'));
+    await tester.pumpAndSettle();
+    expect(find.text('Only the person who paid from their wallet can undo this entry.'), findsOneWidget);
+    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Undo bill')).onPressed, isNull);
+  });
 }

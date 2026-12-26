@@ -142,7 +142,7 @@ class _CommandSheetBodyState extends State<_CommandSheetBody> {
                         const SizedBox(width: 10),
                         Expanded(child: OutlinedButton.icon(onPressed: _confirming ? null : () => _pickReceipt(false), icon: const Icon(Icons.photo_library_outlined, size: 18), label: const Text('Gallery'))),
                       ])),
-                    if (_receipt != null) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), child: Align(alignment: Alignment.centerLeft, child: saldoPill(_receipt!.name, active: true, onTap: _confirming ? null : () => setState(() { _reqGen++; _receipt = null; }), icon: Icons.receipt_outlined))),
+                    if (_receipt != null) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), child: Align(alignment: Alignment.centerLeft, child: saldoPill(_receipt!.name, active: true, onTap: _confirming ? null : () => setState(() { _reqGen++; _receipt = null; }), icon: Icons.receipt_outlined, trailingIcon: Icons.close_rounded, semanticLabel: 'Remove attached receipt ${_receipt!.name}'))),
                     Flexible(
                       child: SingleChildScrollView(
                         padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
@@ -183,18 +183,21 @@ class _CommandSheetBodyState extends State<_CommandSheetBody> {
         ]),
       );
 
-  Widget _buildProposal(LedgerViewState ledger, PeopleState people) => switch (_proposal!) {
-        AiAnswerProposal(:final message) => SaldoCard(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Row(children: [Icon(Icons.auto_awesome_outlined, size: 16, color: SaldoColors.emerald), SizedBox(width: 6), Text('Saldo', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: SaldoColors.emerald))]),
-          const SizedBox(height: 8), Text(message, style: const TextStyle(fontSize: 15, height: 1.45, color: SaldoColors.ink)),
-        ])),
-        AiClarifyProposal(:final question, :final options) => SaldoCard(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(question, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: SaldoColors.ink)),
-          const SizedBox(height: 12),
-          Wrap(spacing: 8, runSpacing: 8, children: [for (final o in options) saldoPill(o.label, active: true, onTap: () => _runAi(promptOverride: o.resolvedPrompt))]),
-        ])),
-        AiConfirmProposal() => _buildConfirmCard(ledger, people),
-      };
+  Widget _buildProposal(LedgerViewState ledger, PeopleState people) => Semantics(
+        container: true, liveRegion: true,
+        child: switch (_proposal!) {
+          AiAnswerProposal(:final message) => SaldoCard(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Row(children: [Icon(Icons.auto_awesome_outlined, size: 16, color: SaldoColors.emerald), SizedBox(width: 6), Text('Saldo', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: SaldoColors.emerald))]),
+            const SizedBox(height: 8), Text(message, style: const TextStyle(fontSize: 15, height: 1.45, color: SaldoColors.ink)),
+          ])),
+          AiClarifyProposal(:final question, :final options) => SaldoCard(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(question, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: SaldoColors.ink)),
+            const SizedBox(height: 12),
+            Wrap(spacing: 8, runSpacing: 8, children: [for (final o in options) saldoPill(o.label, active: true, onTap: () => _runAi(promptOverride: o.resolvedPrompt))]),
+          ])),
+          AiConfirmProposal() => _buildConfirmCard(ledger, people),
+        },
+      );
 
   Widget _buildConfirmCard(LedgerViewState ledger, PeopleState people) {
     final draft = _draft!, preview = _preview!;
@@ -246,7 +249,7 @@ class _CommandSheetBodyState extends State<_CommandSheetBody> {
     final canOutside = const {AiActionType.addTabCharge, AiActionType.addGroupBill, AiActionType.settlePerson}.contains(d.type);
     if (canWallet && (ledger.accounts.isNotEmpty || canOutside)) {
       final wName = d.keepSeparate ? 'Outside wallets' : (ledger.accounts.where((w) => w.id == d.walletId).firstOrNull?.name ?? ledger.accounts.firstOrNull?.name ?? 'Wallet');
-      pills.add(saldoPill(wName, active: false, icon: Icons.account_balance_wallet_outlined, onTap: _confirming ? null : () {
+      pills.add(saldoPill(wName, active: false, icon: Icons.account_balance_wallet_outlined, semanticLabel: 'Wallet: $wName, activate to change', onTap: _confirming ? null : () {
         if (ledger.accounts.isEmpty) { if (canOutside) _updateDraft(d.copyWith(keepSeparate: true, clearWallet: true)); return; }
         if (d.keepSeparate) { _updateDraft(d.copyWith(keepSeparate: false, walletId: ledger.accounts.first.id)); return; }
         final idx = ledger.accounts.indexWhere((w) => w.id == d.walletId), cur = idx < 0 ? 0 : idx;
@@ -258,14 +261,15 @@ class _CommandSheetBodyState extends State<_CommandSheetBody> {
     if (canOutside) {
       final otherId = d.type == AiActionType.addGroupBill ? ((d.paidById != null && d.paidById != 'self') ? d.paidById : d.participantIds.where((id) => id != 'self').firstOrNull) : d.counterpartyId;
       final otherName = d.type == AiActionType.addGroupBill ? (d.participantNames[otherId] ?? 'Friend') : (d.counterpartyName ?? people.contacts.where((c) => c.id == d.counterpartyId).firstOrNull?.name ?? 'Friend');
-      pills.add(saldoPill(d.paidBySelf ? 'You paid' : '$otherName paid', active: false, icon: Icons.swap_horiz_rounded, onTap: _confirming ? null : () {
+      final payerLabel = d.paidBySelf ? 'You paid' : '$otherName paid';
+      pills.add(saldoPill(payerLabel, active: false, icon: Icons.swap_horiz_rounded, semanticLabel: 'Payer: $payerLabel, activate to change', onTap: _confirming ? null : () {
         final nextSelf = !d.paidBySelf;
         _updateDraft(d.copyWith(paidBySelf: nextSelf, paidById: nextSelf ? 'self' : otherId, keepSeparate: !nextSelf ? true : d.keepSeparate));
       }));
     }
     if (d.type == AiActionType.addGroupBill) {
       const names = {SplitMode.equal: 'Equal', SplitMode.exact: 'Exact', SplitMode.percentage: '%', SplitMode.shares: 'Shares'};
-      pills.add(saldoPill('Split: ${names[d.splitMode]}', active: false, icon: Icons.call_split_rounded, onTap: _confirming ? null : () {
+      pills.add(saldoPill('Split: ${names[d.splitMode]}', active: false, icon: Icons.call_split_rounded, semanticLabel: 'Split mode: ${names[d.splitMode]}, activate to change', onTap: _confirming ? null : () {
         final next = SplitMode.values[(SplitMode.values.indexOf(d.splitMode) + 1) % SplitMode.values.length];
         final ids = d.participantIds.isEmpty ? const ['self'] : d.participantIds;
         final weights = switch (next) {
@@ -279,7 +283,7 @@ class _CommandSheetBodyState extends State<_CommandSheetBody> {
     }
     if (const {AiActionType.addExpense, AiActionType.addIncome, AiActionType.addGroupBill, AiActionType.editEntry, AiActionType.upsertBudget, AiActionType.upsertPackage}.contains(d.type)) {
       final list = d.type == AiActionType.addIncome ? kIncomeCategories : kExpenseCategories;
-      pills.add(saldoPill(d.category, active: false, icon: categoryIcon(d.category), onTap: _confirming ? null : () => _updateDraft(d.copyWith(category: list[(list.indexOf(d.category) + 1) % list.length]))));
+      pills.add(saldoPill(d.category, active: false, icon: categoryIcon(d.category), semanticLabel: 'Category: ${d.category}, activate to change', onTap: _confirming ? null : () => _updateDraft(d.copyWith(category: list[(list.indexOf(d.category) + 1) % list.length]))));
     }
     return pills;
   }
@@ -324,9 +328,12 @@ class _CommandSheetBodyState extends State<_CommandSheetBody> {
         child: Row(children: [Icon(icon, size: 16, color: SaldoColors.inkMuted), const SizedBox(width: 8), Expanded(child: Text(left, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: SaldoColors.ink))), Text(right, style: SaldoText.numeral(const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: SaldoColors.inkMuted)))]),
       );
 
-  Widget _banner(String text, Color bg, Color fg) => Container(
-        margin: const EdgeInsets.only(bottom: 10), padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(14)),
-        child: Text(text, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: fg)),
+  Widget _banner(String text, Color bg, Color fg) => Semantics(
+        container: true, liveRegion: true,
+        child: Container(
+          margin: const EdgeInsets.only(bottom: 10), padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(14)),
+          child: Text(text, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: fg)),
+        ),
       );
 }

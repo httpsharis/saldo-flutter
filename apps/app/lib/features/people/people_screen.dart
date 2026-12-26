@@ -41,7 +41,7 @@ class _PeopleScreenState extends State<PeopleScreen> {
         listenable: Listenable.merge([people, ledger, auth]),
         builder: (ctx, _) {
           final ccy = ledger.state.currency, selfUid = auth.state.uid;
-          final summary = _computeSummary(people, ledger.state.entries, selfUid);
+          final summary = _computeSummary(people, ledger.state.entries, selfUid, ccy);
           return Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 760),
@@ -67,13 +67,19 @@ class _PeopleScreenState extends State<PeopleScreen> {
     );
   }
 
-  ({int owedToYou, int youOwe, int net}) _computeSummary(PeopleController people, List<JournalEntry> ledgerEntries, String selfUid) {
-    var owedToYou = people.totalReceivablesMinor, youOwe = people.totalPayablesMinor;
+  ({int owedToYou, int youOwe, int net, bool hasOtherCurrencies}) _computeSummary(PeopleController people, List<JournalEntry> ledgerEntries, String selfUid, String baseCurrency) {
+    final ccy = baseCurrency.trim().toUpperCase();
+    var owedToYou = 0, youOwe = 0, hasOther = false;
+    for (final c in people.state.contacts) {
+      if (c.currency.trim().toUpperCase() != ccy) { hasOther = true; continue; }
+      if (c.balanceMinor > 0) { owedToYou += c.balanceMinor; } else if (c.balanceMinor < 0) { youOwe += -c.balanceMinor; }
+    }
     for (final rec in people.state.sharedTabs) {
+      if (rec.currency.trim().toUpperCase() != ccy) { hasOther = true; continue; }
       final bal = computeLiveTabBalance(activePeopleEntries(people.state.sharedEntriesByKey['tab:${rec.id}'] ?? const [], ledgerEntries: ledgerEntries), selfUid: selfUid);
       if (bal > 0) { owedToYou += bal; } else if (bal < 0) { youOwe += -bal; }
     }
-    return (owedToYou: owedToYou, youOwe: youOwe, net: owedToYou - youOwe);
+    return (owedToYou: owedToYou, youOwe: youOwe, net: owedToYou - youOwe, hasOtherCurrencies: hasOther);
   }
 
   Widget _buildHeader(BuildContext context) => Wrap(
@@ -87,16 +93,22 @@ class _PeopleScreenState extends State<PeopleScreen> {
         ],
       );
 
-  Widget _buildSummaryStrip(({int owedToYou, int youOwe, int net}) s, String ccy) {
+  Widget _buildSummaryStrip(({int owedToYou, int youOwe, int net, bool hasOtherCurrencies}) s, String ccy) {
     final netColor = s.net > 0 ? SaldoColors.emerald : (s.net < 0 ? SaldoColors.terracotta : SaldoColors.ink);
     return SaldoCard(
       padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
-      child: Row(children: [
-        Expanded(child: _metricCell('Owed to you', Money.formatCompactMinor(s.owedToYou, currency: ccy), SaldoColors.emerald)),
-        Container(width: 1, height: 34, color: SaldoColors.hairline),
-        Expanded(child: _metricCell('You owe', Money.formatCompactMinor(s.youOwe, currency: ccy), SaldoColors.terracotta, padLeft: 12)),
-        Container(width: 1, height: 34, color: SaldoColors.hairline),
-        Expanded(child: _metricCell('Net', Money.formatCompactMinor(s.net, currency: ccy, signed: s.net != 0), netColor, padLeft: 12)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Expanded(child: _metricCell('Owed to you', Money.formatCompactMinor(s.owedToYou, currency: ccy), SaldoColors.emerald)),
+          Container(width: 1, height: 34, color: SaldoColors.hairline),
+          Expanded(child: _metricCell('You owe', Money.formatCompactMinor(s.youOwe, currency: ccy), SaldoColors.terracotta, padLeft: 12)),
+          Container(width: 1, height: 34, color: SaldoColors.hairline),
+          Expanded(child: _metricCell('Net', Money.formatCompactMinor(s.net, currency: ccy, signed: s.net != 0), netColor, padLeft: 12)),
+        ]),
+        if (s.hasOtherCurrencies) ...[
+          const SizedBox(height: 10),
+          const Text('Other currencies shown in list', style: TextStyle(fontSize: 11.5, color: SaldoColors.inkMuted)),
+        ],
       ]),
     );
   }

@@ -53,15 +53,19 @@ class _WeeklyBarChartState extends State<WeeklyBarChart> {
   @override
   Widget build(BuildContext context) {
     final vals = _values, labels = _labels;
+    final semanticLabels = [for (var i = 0; i < labels.length; i++) '${labels[i]}: ${Money.formatCompactMinor(vals[i], currency: widget.currency)}'];
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Align(
         alignment: Alignment.centerLeft,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          decoration: BoxDecoration(color: SaldoColors.surfaceMuted, borderRadius: BorderRadius.circular(999)),
-          child: Text(
-            '${labels[_selected]} · ${Money.formatCompactMinor(vals[_selected], currency: widget.currency)}',
-            style: SaldoText.numeral(const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: SaldoColors.ink)),
+        child: Semantics(
+          container: true, liveRegion: true,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(color: SaldoColors.surfaceMuted, borderRadius: BorderRadius.circular(999)),
+            child: Text(
+              '${labels[_selected]} · ${Money.formatCompactMinor(vals[_selected], currency: widget.currency)}',
+              style: SaldoText.numeral(const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: SaldoColors.ink)),
+            ),
           ),
         ),
       ),
@@ -70,11 +74,11 @@ class _WeeklyBarChartState extends State<WeeklyBarChart> {
         builder: (_, c) => GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTapUp: (d) => _select(((d.localPosition.dx / math.max(1, c.maxWidth)) * 7).floor()),
-          child: SizedBox(height: 124, width: double.infinity, child: CustomPaint(painter: _WeeklyBarPainter(values: vals, selected: _selected))),
+          child: ExcludeSemantics(child: SizedBox(height: 124, width: double.infinity, child: CustomPaint(painter: _WeeklyBarPainter(values: vals, selected: _selected)))),
         ),
       ),
       const SizedBox(height: 6),
-      _labelRow(labels, _selected, _select),
+      _labelRow(labels, semanticLabels, _selected, _select),
     ]);
   }
 }
@@ -95,7 +99,7 @@ class _WeeklyBarPainter extends CustomPainter {
       final v = values[i], h = v > 0 && maxVal > 0 ? math.max(8.0, (chartH - 8) * (v / maxVal)) : 4.0;
       final fill = v == 0
           ? (i == selected ? SaldoColors.inkMuted : SaldoColors.hairline)
-          : (i == selected ? SaldoColors.terracotta : SaldoColors.terracotta.withValues(alpha: 0.36));
+          : (i == selected ? SaldoColors.terracotta : SaldoColors.terracotta.withValues(alpha: 0.65));
       canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(left, chartH - h, barW, h), const Radius.circular(8)), Paint()..color = fill);
     }
   }
@@ -138,16 +142,23 @@ class _MonthlyCashflowChartState extends State<MonthlyCashflowChart> {
       return const Padding(padding: EdgeInsets.symmetric(vertical: 16), child: Text('No monthly activity yet', style: TextStyle(fontSize: 13, color: SaldoColors.inkMuted)));
     }
     final active = widget.months[_selected], net = active.incomeMinor - active.expenseMinor;
+    final semanticLabels = [
+      for (final m in widget.months)
+        '${m.label}: Income ${Money.formatCompactMinor(m.incomeMinor, currency: widget.currency)}, Expense ${Money.formatCompactMinor(m.expenseMinor, currency: widget.currency)}',
+    ];
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        decoration: BoxDecoration(color: SaldoColors.surfaceMuted, borderRadius: BorderRadius.circular(14)),
-        child: Wrap(spacing: 12, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          Text(active.label, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: SaldoColors.ink)),
-          _pillMetric('In', Money.formatCompactMinor(active.incomeMinor, currency: widget.currency), SaldoColors.emerald),
-          _pillMetric('Out', Money.formatCompactMinor(active.expenseMinor, currency: widget.currency), SaldoColors.terracotta),
-          _pillMetric('Net', Money.formatCompactMinor(net, currency: widget.currency, signed: true), net >= 0 ? SaldoColors.ink : SaldoColors.terracotta),
-        ]),
+      Semantics(
+        container: true, liveRegion: true,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(color: SaldoColors.surfaceMuted, borderRadius: BorderRadius.circular(14)),
+          child: Wrap(spacing: 12, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            Text(active.label, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: SaldoColors.ink)),
+            _pillMetric('In', Money.formatCompactMinor(active.incomeMinor, currency: widget.currency), SaldoColors.emerald),
+            _pillMetric('Out', Money.formatCompactMinor(active.expenseMinor, currency: widget.currency), SaldoColors.terracotta),
+            _pillMetric('Net', Money.formatCompactMinor(net, currency: widget.currency, signed: true), net >= 0 ? SaldoColors.ink : SaldoColors.terracotta),
+          ]),
+        ),
       ),
       const SizedBox(height: 10),
       const Row(children: [_LegendDot(color: SaldoColors.emerald, label: 'Income'), SizedBox(width: 14), _LegendDot(color: SaldoColors.terracotta, label: 'Expense')]),
@@ -156,11 +167,11 @@ class _MonthlyCashflowChartState extends State<MonthlyCashflowChart> {
         builder: (_, c) => GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTapUp: (d) => _select(((d.localPosition.dx / math.max(1, c.maxWidth)) * widget.months.length).floor()),
-          child: SizedBox(height: 132, width: double.infinity, child: CustomPaint(painter: _MonthlyBarPainter(months: widget.months, selected: _selected))),
+          child: ExcludeSemantics(child: SizedBox(height: 132, width: double.infinity, child: CustomPaint(painter: _MonthlyBarPainter(months: widget.months, selected: _selected)))),
         ),
       ),
       const SizedBox(height: 6),
-      _labelRow([for (final m in widget.months) m.label], _selected, _select),
+      _labelRow([for (final m in widget.months) m.label], semanticLabels, _selected, _select),
     ]);
   }
 
@@ -195,7 +206,7 @@ class _MonthlyBarPainter extends CustomPainter {
     final slotW = size.width / n, pairGap = 3.0, barW = math.min(16.0, math.max(5.0, (slotW * 0.66 - pairGap) / 2)), chartH = size.height - 6;
     canvas.drawLine(Offset(0, chartH), Offset(size.width, chartH), Paint()..color = SaldoColors.hairline..strokeWidth = 1);
     for (var i = 0; i < n; i++) {
-      final isSel = i == selected, slotLeft = i * slotW, m = months[i], alpha = isSel ? 1.0 : 0.42;
+      final isSel = i == selected, slotLeft = i * slotW, m = months[i], alpha = isSel ? 1.0 : 0.65;
       if (isSel) {
         canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(slotLeft + 3, 2, slotW - 6, chartH - 2), const Radius.circular(10)), Paint()..color = SaldoColors.surfaceMuted.withValues(alpha: 0.75));
       }
@@ -257,17 +268,19 @@ class CategoryBreakdownBars extends StatelessWidget {
   }
 }
 
-Widget _labelRow(List<String> labels, int selected, ValueChanged<int> onTap) => Row(children: [
+Widget _labelRow(List<String> labels, List<String> semanticLabels, int selected, ValueChanged<int> onTap) => Row(children: [
       for (var i = 0; i < labels.length; i++)
         Expanded(
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
+          child: SaldoPressable(
+            selected: i == selected, semanticLabel: semanticLabels[i], excludeSemantics: true,
             onTap: () => onTap(i),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              child: Text(
-                labels[i], textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 11.5, fontWeight: i == selected ? FontWeight.w700 : FontWeight.w500, color: i == selected ? SaldoColors.ink : SaldoColors.inkMuted),
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
+                child: Text(
+                  labels[i], textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11.5, fontWeight: i == selected ? FontWeight.w700 : FontWeight.w500, color: i == selected ? SaldoColors.ink : SaldoColors.inkMuted),
+                ),
               ),
             ),
           ),

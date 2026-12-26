@@ -169,12 +169,12 @@ class _LastUsedPill extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
         decoration: BoxDecoration(
-          color: inverted ? SaldoColors.surface.withValues(alpha: 0.18) : SaldoColors.emeraldSoft,
+          color: inverted ? SaldoColors.surface : SaldoColors.emeraldSoft,
           borderRadius: BorderRadius.circular(999),
         ),
-        child: Text(
+        child: const Text(
           'Last used',
-          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: inverted ? SaldoColors.surface : SaldoColors.emerald),
+          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: SaldoColors.emerald),
         ),
       );
 }
@@ -188,14 +188,17 @@ class _StatusBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final bg = isError ? SaldoColors.terracottaSoft : SaldoColors.emeraldSoft;
     final fg = isError ? SaldoColors.terracotta : SaldoColors.emerald;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(14)),
-      child: Row(children: [
-        Icon(isError ? Icons.error_outline_rounded : Icons.check_circle_outline_rounded, size: 18, color: fg),
-        const SizedBox(width: 10),
-        Expanded(child: Text(message, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: fg))),
-      ]),
+    return Semantics(
+      container: true, liveRegion: true,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(14)),
+        child: Row(children: [
+          Icon(isError ? Icons.error_outline_rounded : Icons.check_circle_outline_rounded, size: 18, color: fg),
+          const SizedBox(width: 10),
+          Expanded(child: Text(message, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: fg))),
+        ]),
+      ),
     );
   }
 }

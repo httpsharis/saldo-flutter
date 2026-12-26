@@ -30,17 +30,18 @@ IconData categoryIcon(String category) => switch (category.trim().toLowerCase())
     };
 
 /// Reusable tactile editorial pill with >=44px touch target via [SaldoPressable].
-Widget saldoPill(String label, {required bool active, required VoidCallback? onTap, IconData? icon, bool darkActive = false}) {
+Widget saldoPill(String label, {required bool active, required VoidCallback? onTap, IconData? icon, IconData? trailingIcon, String? semanticLabel, bool darkActive = false}) {
   final bg = active ? (darkActive ? SaldoColors.ink : SaldoColors.emeraldSoft) : SaldoColors.surfaceMuted;
   final fg = active ? (darkActive ? SaldoColors.surface : SaldoColors.emerald) : SaldoColors.ink;
   return SaldoPressable(
-    selected: active, onTap: onTap,
+    selected: active, onTap: onTap, semanticLabel: semanticLabel, excludeSemantics: semanticLabel != null,
     child: Container(
       padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
       decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(999), border: Border.all(color: (active && !darkActive) ? SaldoColors.emerald : Colors.transparent)),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
         if (icon != null) ...[Icon(icon, size: 14, color: active ? fg : SaldoColors.inkMuted), const SizedBox(width: 5)],
         Text(label, style: TextStyle(fontSize: 12.5, fontWeight: active ? FontWeight.w600 : FontWeight.w500, color: fg)),
+        if (trailingIcon != null) ...[const SizedBox(width: 5), Icon(trailingIcon, size: 14, color: active ? fg : SaldoColors.inkMuted)],
       ]),
     ),
   );
@@ -126,7 +127,7 @@ class _FilterSheetBodyState extends State<_FilterSheetBody> {
       const SizedBox(height: 12), _label('Date range'),
       Wrap(spacing: 8, runSpacing: 8, children: [for (final p in const ['All time', 'This week', 'This month', 'Last month']) saldoPill(p, active: _datePreset == p, onTap: () => _applyDatePreset(p))]),
       const SizedBox(height: 12), _label('Amount range ($ccy)'),
-      Row(children: [Expanded(child: TextField(controller: _minCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(hintText: 'Min'))), const SizedBox(width: 12), Expanded(child: TextField(controller: _maxCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(hintText: 'Max')))]),
+      Row(children: [Expanded(child: TextField(controller: _minCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Min amount', hintText: '0'))), const SizedBox(width: 12), Expanded(child: TextField(controller: _maxCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Max amount', hintText: '0')))]),
       const SizedBox(height: 16),
       Row(children: [
         Expanded(child: OutlinedButton(onPressed: () => Navigator.of(context).pop(const LedgerFilter()), child: const Text('Reset'))),
@@ -223,7 +224,7 @@ class _EntryDetailBodyState extends State<_EntryDetailBody> {
         Text('${kind == EntryKindFilter.income ? '+' : (kind == EntryKindFilter.expense ? '-' : '')}${Money.formatCompactMinor(amt, currency: ccy)}', style: SaldoText.numeral(TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: amtColor))),
       ]),
       const SizedBox(height: 14),
-      if (_error != null) Container(margin: const EdgeInsets.only(bottom: 12), padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: SaldoColors.terracottaSoft, borderRadius: BorderRadius.circular(14)), child: Text(_error!, style: const TextStyle(color: SaldoColors.terracotta, fontSize: 13))),
+      if (_error != null) Semantics(container: true, liveRegion: true, child: Container(margin: const EdgeInsets.only(bottom: 12), padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: SaldoColors.terracottaSoft, borderRadius: BorderRadius.circular(14)), child: Text(_error!, style: const TextStyle(color: SaldoColors.terracotta, fontSize: 13)))),
       if (_editing) ...[
         TextField(controller: _amtCtrl, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: InputDecoration(labelText: 'Amount ($ccy)')),
         const SizedBox(height: 10), TextField(controller: _memoCtrl, decoration: const InputDecoration(labelText: 'Note')),
@@ -317,7 +318,7 @@ class _WalletFormBodyState extends State<_WalletFormBody> {
         SaldoSlidingTabs(labels: const ['Cash', 'Bank', 'Card'], selectedIndex: _subtype == 'bank' ? 1 : (_subtype == 'card' ? 2 : 0), onChanged: (i) => setState(() => _subtype = const ['cash', 'bank', 'card'][i])),
         if (widget.existing == null) ...[const SizedBox(height: 12), TextField(controller: _balCtrl, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Starting balance', hintText: '0'))],
         const SizedBox(height: 12), Align(alignment: Alignment.centerLeft, child: saldoPill('Primary wallet', active: _isPrimary, onTap: () => setState(() => _isPrimary = !_isPrimary), icon: Icons.star_outline_rounded)),
-        if (_error != null) ...[const SizedBox(height: 8), Text(_error!, style: const TextStyle(color: SaldoColors.terracotta, fontSize: 13))],
+        if (_error != null) ...[const SizedBox(height: 8), Semantics(container: true, liveRegion: true, child: Text(_error!, style: const TextStyle(color: SaldoColors.terracotta, fontSize: 13)))],
         const SizedBox(height: 16), FilledButton(onPressed: _saving ? null : _save, child: Text(widget.existing == null ? 'Add wallet' : 'Save wallet')),
       ]);
 }

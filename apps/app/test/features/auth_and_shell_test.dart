@@ -236,8 +236,9 @@ void main() {
     }
     expect(SaldoColors.canvas, const Color(0xFFF7F7F4));
     expect(SaldoColors.ink, const Color(0xFF111312));
-    expect(SaldoColors.emerald, const Color(0xFF15803D));
-    expect(SaldoColors.terracotta, const Color(0xFFC2410C));
+    expect(SaldoColors.inkWhisper, const Color(0xFF636B65));
+    expect(SaldoColors.emerald, const Color(0xFF137336));
+    expect(SaldoColors.terracotta, const Color(0xFFB53B0A));
 
     final numStyle = SaldoText.numeral(const TextStyle(fontSize: 28));
     expect(numStyle.fontFeatures, contains(const FontFeature.tabularFigures()));

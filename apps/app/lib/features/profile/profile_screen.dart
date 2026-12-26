@@ -99,10 +99,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
     return SaldoCard(
       padding: const EdgeInsets.all(18),
       child: Row(children: [
-        Container(
-          width: 48, height: 48, alignment: Alignment.center,
-          decoration: const BoxDecoration(color: SaldoColors.emeraldSoft, shape: BoxShape.circle),
-          child: Text(_monogram(name, a.email), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: SaldoColors.emerald)),
+        ExcludeSemantics(
+          child: Container(
+            width: 48, height: 48, alignment: Alignment.center, padding: const EdgeInsets.all(6),
+            decoration: const BoxDecoration(color: SaldoColors.emeraldSoft, shape: BoxShape.circle),
+            child: FittedBox(fit: BoxFit.scaleDown, child: Text(_monogram(name, a.email), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: SaldoColors.emerald))),
+          ),
         ),
         const SizedBox(width: 14),
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -114,15 +116,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
             else
               Text(a.email, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, color: SaldoColors.inkMuted)),
             SaldoPressable(
-              minTouchTarget: false, semanticLabel: 'Sync status: $syncLabel', onTap: ledger.flushPendingSync,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-                decoration: BoxDecoration(color: SaldoColors.canvas, borderRadius: BorderRadius.circular(999), border: Border.all(color: SaldoColors.hairline)),
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  Container(width: 7, height: 7, decoration: BoxDecoration(color: syncDot, shape: BoxShape.circle)),
-                  const SizedBox(width: 6),
-                  Text(syncLabel, style: SaldoText.numeral(const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: SaldoColors.ink))),
-                ]),
+              excludeSemantics: true, semanticLabel: 'Sync status: $syncLabel. Sync now', onTap: ledger.flushPendingSync,
+              child: Center(
+                widthFactor: 1,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                  decoration: BoxDecoration(color: SaldoColors.canvas, borderRadius: BorderRadius.circular(999), border: Border.all(color: SaldoColors.hairline)),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Container(width: 7, height: 7, decoration: BoxDecoration(color: syncDot, shape: BoxShape.circle)),
+                    const SizedBox(width: 6),
+                    Text(syncLabel, style: SaldoText.numeral(const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: SaldoColors.ink))),
+                  ]),
+                ),
               ),
             ),
           ]),
@@ -140,12 +145,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
-  Widget _buildNetWorthCard(({int availableMinor, int receivablesMinor, int payablesMinor, int netWorthMinor}) s, String ccy) => SaldoCard(
+  Widget _buildNetWorthCard(({int availableMinor, int receivablesMinor, int payablesMinor, int netWorthMinor, bool hasOtherCurrencies}) s, String ccy) => SaldoCard(
         padding: const EdgeInsets.all(20),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           const Text('Net worth', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: SaldoColors.inkMuted)),
           const SizedBox(height: 6),
           Text(Money.formatCompactMinor(s.netWorthMinor, currency: ccy), style: SaldoText.numeral(const TextStyle(fontSize: 32, fontWeight: FontWeight.w700, letterSpacing: -0.9, color: SaldoColors.ink))),
+          if (s.hasOtherCurrencies) ...[
+            const SizedBox(height: 4),
+            Text('Showing $ccy balances only', style: const TextStyle(fontSize: 12, color: SaldoColors.inkMuted)),
+          ],
           const SizedBox(height: 16), const Divider(height: 1), const SizedBox(height: 14),
           Row(children: [
             Expanded(child: _miniStat('Wallets', Money.formatCompactMinor(s.availableMinor, currency: ccy), SaldoColors.ink)),
@@ -255,28 +264,45 @@ class _ProfileScreenState extends State<ProfileScreen> {
         Text(value, maxLines: 1, overflow: TextOverflow.ellipsis, style: SaldoText.numeral(TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: color))),
       ]);
 
-  static ({int availableMinor, int receivablesMinor, int payablesMinor, int netWorthMinor}) _safeSummary(LedgerViewState st, PeopleState people) {
-    try {
-      return AccountingEngine.computeSummary(accounts: st.accounts, counterparties: people.contacts, baseCurrency: st.currency);
-    } on ArgumentError {
-      final ccy = st.currency.trim().toUpperCase();
-      return AccountingEngine.computeSummary(
-        accounts: st.accounts.where((a) => a.currency.trim().toUpperCase() == ccy),
-        counterparties: people.contacts.where((c) => c.currency.trim().toUpperCase() == ccy),
-        baseCurrency: ccy,
-      );
-    }
+  static ({int availableMinor, int receivablesMinor, int payablesMinor, int netWorthMinor, bool hasOtherCurrencies}) _safeSummary(LedgerViewState st, PeopleState people) {
+    final ccy = st.currency.trim().toUpperCase();
+    final hasOther = st.accounts.any((a) => a.currency.trim().toUpperCase() != ccy) || people.contacts.any((c) => c.currency.trim().toUpperCase() != ccy);
+    final s = AccountingEngine.computeSummary(
+      accounts: hasOther ? st.accounts.where((a) => a.currency.trim().toUpperCase() == ccy) : st.accounts,
+      counterparties: hasOther ? people.contacts.where((c) => c.currency.trim().toUpperCase() == ccy) : people.contacts,
+      baseCurrency: ccy,
+    );
+    return (availableMinor: s.availableMinor, receivablesMinor: s.receivablesMinor, payablesMinor: s.payablesMinor, netWorthMinor: s.netWorthMinor, hasOtherCurrencies: hasOther);
   }
 
   static List<({String label, int incomeMinor, int expenseMinor})> _rangeMonths(List<JournalEntry> entries, DateTime start, DateTime endExcl) {
+    if (!start.isBefore(endExcl)) return const [];
     const names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    final endInc = DateTime(endExcl.year, endExcl.month, endExcl.day - 1);
+    final totalMonths = (endInc.year - start.year) * 12 + (endInc.month - start.month) + 1;
     final out = <({String label, int incomeMinor, int expenseMinor})>[];
-    var cursor = DateTime(start.year, start.month, 1);
-    while (cursor.isBefore(endExcl) && out.length < 12) {
-      final next = DateTime(cursor.year, cursor.month + 1, 1);
-      final r = AnalyticsEngine.computeMonthlyRollup(entries, cursor.isBefore(start) ? start : cursor, next.isAfter(endExcl) ? endExcl : next);
-      out.add((label: names[cursor.month - 1], incomeMinor: r.incomeMinor, expenseMinor: r.expenseMinor));
-      cursor = next;
+    if (totalMonths <= 12) {
+      final multiYear = start.year != endInc.year;
+      for (var c = DateTime(start.year, start.month, 1); c.isBefore(endExcl); c = DateTime(c.year, c.month + 1, 1)) {
+        final next = DateTime(c.year, c.month + 1, 1);
+        final r = AnalyticsEngine.computeMonthlyRollup(entries, c.isBefore(start) ? start : c, next.isAfter(endExcl) ? endExcl : next);
+        final yr = (c.year % 100).toString().padLeft(2, '0');
+        out.add((label: multiYear ? '${names[c.month - 1]} $yr' : names[c.month - 1], incomeMinor: r.incomeMinor, expenseMinor: r.expenseMinor));
+      }
+    } else if (totalMonths <= 36) {
+      final startQ = ((start.month - 1) ~/ 3) * 3 + 1;
+      for (var c = DateTime(start.year, startQ, 1); c.isBefore(endExcl); c = DateTime(c.year, c.month + 3, 1)) {
+        final next = DateTime(c.year, c.month + 3, 1);
+        final r = AnalyticsEngine.computeMonthlyRollup(entries, c.isBefore(start) ? start : c, next.isAfter(endExcl) ? endExcl : next);
+        final q = ((c.month - 1) ~/ 3) + 1, yr = (c.year % 100).toString().padLeft(2, '0');
+        out.add((label: 'Q$q $yr', incomeMinor: r.incomeMinor, expenseMinor: r.expenseMinor));
+      }
+    } else {
+      for (var y = start.year; DateTime(y, 1, 1).isBefore(endExcl); y++) {
+        final c = DateTime(y, 1, 1), next = DateTime(y + 1, 1, 1);
+        final r = AnalyticsEngine.computeMonthlyRollup(entries, c.isBefore(start) ? start : c, next.isAfter(endExcl) ? endExcl : next);
+        out.add((label: '$y', incomeMinor: r.incomeMinor, expenseMinor: r.expenseMinor));
+      }
     }
     return out;
   }

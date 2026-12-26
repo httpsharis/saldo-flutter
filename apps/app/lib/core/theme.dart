@@ -8,9 +8,9 @@ import 'package:flutter/services.dart';
 /// Semantic editorial color tokens (zero blue, zero purple, zero pure black).
 abstract final class SaldoColors {
   static const canvas = Color(0xFFF7F7F4), surface = Color(0xFFFFFFFF), surfaceMuted = Color(0xFFEFEFE9);
-  static const ink = Color(0xFF111312), inkMuted = Color(0xFF5C645E), inkWhisper = Color(0xFF8B938C), hairline = Color(0xFFE7E7E2);
-  static const emerald = Color(0xFF15803D), emeraldBright = Color(0xFF16A34A), emeraldSoft = Color(0xFFE8F3EC);
-  static const terracotta = Color(0xFFC2410C), terracottaSoft = Color(0xFFFCECE6);
+  static const ink = Color(0xFF111312), inkMuted = Color(0xFF5C645E), inkWhisper = Color(0xFF636B65), hairline = Color(0xFFE7E7E2);
+  static const emerald = Color(0xFF137336), emeraldBright = Color(0xFF16A34A), emeraldSoft = Color(0xFFE8F3EC);
+  static const terracotta = Color(0xFFB53B0A), terracottaSoft = Color(0xFFFCECE6);
   static const amber = Color(0xFFB45309), amberSoft = Color(0xFFFEF3C7), shadow = Color(0x0A111312);
 }
 
@@ -168,7 +168,7 @@ class _SaldoPressableState extends State<SaldoPressable> {
     final enabled = widget.onTap != null;
     Widget inner = AnimatedScale(scale: _pressed ? 0.97 : 1.0, duration: SaldoMotion.fast, curve: SaldoMotion.curve, child: widget.child);
     if (_focused && enabled) {
-      inner = DecoratedBox(position: DecorationPosition.foreground, decoration: BoxDecoration(borderRadius: BorderRadius.circular(18), border: Border.all(color: SaldoColors.emerald, width: 2)), child: inner);
+      inner = DecoratedBox(position: DecorationPosition.foreground, decoration: BoxDecoration(borderRadius: BorderRadius.circular(18), border: Border.all(color: SaldoColors.ink, width: 2)), child: inner);
     }
     if (widget.minTouchTarget) inner = ConstrainedBox(constraints: const BoxConstraints(minWidth: 44, minHeight: 44), child: inner);
     return FocusableActionDetector(
@@ -244,8 +244,9 @@ class SaldoSlidingTabs extends StatelessWidget {
 
 /// Warm alabaster-stone shimmer placeholder replacing bare progress spinners.
 class SaldoSkeleton extends StatefulWidget {
-  const SaldoSkeleton({super.key, this.width = double.infinity, this.height = 16, this.radius = 12});
+  const SaldoSkeleton({super.key, this.width = double.infinity, this.height = 16, this.radius = 12, this.semanticLabel = 'Loading'});
   final double width, height, radius;
+  final String? semanticLabel;
   @override
   State<SaldoSkeleton> createState() => _SaldoSkeletonState();
 }
@@ -264,11 +265,14 @@ class _SaldoSkeletonState extends State<SaldoSkeleton> with SingleTickerProvider
   void dispose() { _ctrl.dispose(); super.dispose(); }
 
   @override
-  Widget build(BuildContext context) => AnimatedBuilder(
-        animation: _ctrl,
-        builder: (_, _) => Opacity(
-          opacity: 0.45 + (_ctrl.value * 0.45),
-          child: Container(width: widget.width, height: widget.height, decoration: BoxDecoration(color: SaldoColors.surfaceMuted, borderRadius: BorderRadius.circular(widget.radius))),
+  Widget build(BuildContext context) => Semantics(
+        label: widget.semanticLabel, liveRegion: widget.semanticLabel != null, excludeSemantics: true,
+        child: AnimatedBuilder(
+          animation: _ctrl,
+          builder: (_, _) => Opacity(
+            opacity: 0.45 + (_ctrl.value * 0.45),
+            child: Container(width: widget.width, height: widget.height, decoration: BoxDecoration(color: SaldoColors.surfaceMuted, borderRadius: BorderRadius.circular(widget.radius))),
+          ),
         ),
       );
 }

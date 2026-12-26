@@ -118,7 +118,7 @@ class _HomeScreenState extends State<HomeScreen> {
             decoration: BoxDecoration(color: SaldoColors.surface, borderRadius: BorderRadius.circular(999), boxShadow: const [BoxShadow(color: SaldoColors.shadow, blurRadius: 16, offset: Offset(0, 4))]),
             child: Row(children: [
               Expanded(child: SaldoPressable(
-                semanticLabel: 'Search or ask Saldo',
+                semanticLabel: 'Search or ask Saldo', excludeSemantics: true,
                 onTap: () => showCommandSheet(context, engine: widget.aiEngine, mediaPicker: widget.mediaPicker),
                 child: const Row(children: [
                   Icon(Icons.search_rounded, size: 19, color: SaldoColors.inkMuted), SizedBox(width: 8),

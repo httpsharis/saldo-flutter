@@ -301,6 +301,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(env.ledger.state.currency, 'EUR');
     expect(env.people.state.contacts.any((c) => c.name == 'Zain'), isTrue);
+    final persisted = await env.store.loadSnapshot(env.ledger.state.scope);
+    expect(persisted?.currency, 'EUR');
+    expect(persisted?.counterparties.any((c) => c.name == 'Zain'), isTrue);
 
     // 4. App Updates: first "Up to date", then "Update available (v1.2.0)" + Download button
     await tester.scrollUntilVisible(find.text('App updates'), 200, scrollable: find.byType(Scrollable).first);
@@ -349,5 +352,45 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull, reason: 'Overflow on SettingsScreen at $size');
     }
+  });
+
+  testWidgets('ProfileScreen shows currency-scope note for foreign-currency balances and cloud JSON import syncs to gateway', (tester) async {
+    final store = LocalStore(prefs: _MemPrefs());
+    final gw = _FakeGateway();
+    final ledger = LedgerController(gateway: gw, store: store);
+    final people = PeopleController(gateway: gw, store: store, ledger: ledger);
+    final auth = AuthController(gateway: gw, store: store, ledger: ledger, people: people);
+    addTearDown(() { auth.dispose(); people.dispose(); ledger.dispose(); gw.dispose(); });
+    await auth.signInWithEmail('harry@saldo.app', 'secret123');
+    await ledger.completeOnboarding(
+      currency: 'USD', monthStartDay: 1, weekStartDay: 'Monday',
+      wallets: const [
+        LedgerAccount(id: 'w_pkr', name: 'PKR Bank', accountClass: AccountClass.asset, currency: 'PKR', balanceMinor: 500000),
+      ],
+    );
+    final env = (auth: auth, ledger: ledger, people: people, store: store, gw: gw);
+
+    await tester.pumpWidget(_wrap(env, Scaffold(body: ProfileScreen(notificationService: _FakeNotifications(), localStore: store, nowOverride: now))));
+    await tester.pumpAndSettle();
+    expect(find.text('Showing USD balances only'), findsOneWidget);
+
+    final backup = store.exportJson(const PersonalSnapshot(
+      currency: 'EUR', monthStartDay: 5, weekStartDay: 'Sunday', onboardingCompleted: true,
+      accounts: [LedgerAccount(id: 'w_eur', name: 'Euro Bank', accountClass: AccountClass.asset, currency: 'EUR', balanceMinor: 25000)],
+    ));
+    gw.flushCalls = 0;
+    await tester.pumpWidget(_wrap(env, SettingsScreen(notificationService: _FakeNotifications(), localStore: store)));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Import JSON backup'), 200, scrollable: find.byType(Scrollable).first);
+    await tester.ensureVisible(find.text('Import JSON backup'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Import JSON backup'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, backup);
+    await tester.tap(find.text('Restore'));
+    await tester.pumpAndSettle();
+
+    expect(ledger.state.currency, 'EUR');
+    expect(gw.flushCalls, greaterThanOrEqualTo(2));
   });
 }

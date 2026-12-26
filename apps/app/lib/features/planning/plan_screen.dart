@@ -163,15 +163,18 @@ class _PlanScreenState extends State<PlanScreen> {
     final dueFg = days <= 0 ? SaldoColors.terracotta : (days <= 3 ? SaldoColors.amber : SaldoColors.inkMuted);
     final logging = _loggingIds.contains(p.id);
     return SaldoCard(
-      padding: const EdgeInsets.all(16), radius: 20, onTap: () => _showPackageSheet(context, existing: p),
+      padding: const EdgeInsets.all(16), radius: 20,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Row(children: [
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(p.name, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: SaldoColors.ink)),
-            Text('Every ${p.cycleDays} days · ${DateFormat('MMM d').format(dueLocal)}', style: SaldoText.numeral(const TextStyle(fontSize: 12, color: SaldoColors.inkMuted))),
-          ])),
-          Text(Money.formatCompactMinor(p.amountMinor, currency: p.currency), style: SaldoText.numeral(const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: SaldoColors.ink))),
-        ]),
+        SaldoPressable(
+          semanticLabel: 'Edit ${p.name}', onTap: () => _showPackageSheet(context, existing: p),
+          child: Row(children: [
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(p.name, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: SaldoColors.ink)),
+              Text('Every ${p.cycleDays} days · ${DateFormat('MMM d').format(dueLocal)}', style: SaldoText.numeral(const TextStyle(fontSize: 12, color: SaldoColors.inkMuted))),
+            ])),
+            Text(Money.formatCompactMinor(p.amountMinor, currency: p.currency), style: SaldoText.numeral(const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: SaldoColors.ink))),
+          ]),
+        ),
         const SizedBox(height: 12),
         Row(children: [
           Container(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6), decoration: BoxDecoration(color: dueBg, borderRadius: BorderRadius.circular(999)), child: Text(dueLabel, style: SaldoText.numeral(TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: dueFg)))),
@@ -231,7 +234,7 @@ class _BudgetFormState extends State<_BudgetForm> {
         Wrap(spacing: 8, runSpacing: 8, children: [for (final c in kExpenseCategories) saldoPill(c, active: _category == c, onTap: () => setState(() => _category = c))]),
         const SizedBox(height: 14),
         TextField(controller: _limitCtrl, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Monthly limit', hintText: 'e.g. 15000')),
-        if (_error != null) ...[const SizedBox(height: 8), Text(_error!, style: const TextStyle(color: SaldoColors.terracotta, fontSize: 13))],
+        if (_error != null) ...[const SizedBox(height: 8), Semantics(liveRegion: true, child: Text(_error!, style: const TextStyle(color: SaldoColors.terracotta, fontSize: 13)))],
         const SizedBox(height: 18),
         FilledButton(onPressed: _saving ? null : _save, child: const Text('Save budget')),
       ]);
@@ -287,7 +290,7 @@ class _PackageFormState extends State<_PackageForm> {
           for (final d in const [(7, 'Weekly'), (30, 'Monthly'), (90, 'Quarterly'), (365, 'Yearly')]) saldoPill(d.$2, active: _cycleDays == d.$1, onTap: () => setState(() => _cycleDays = d.$1)),
           saldoPill('Due ${DateFormat('MMM d').format(_nextDue)}', active: false, onTap: _pickDue, icon: Icons.calendar_today_outlined),
         ]),
-        if (_error != null) ...[const SizedBox(height: 8), Text(_error!, style: const TextStyle(color: SaldoColors.terracotta, fontSize: 13))],
+        if (_error != null) ...[const SizedBox(height: 8), Semantics(liveRegion: true, child: Text(_error!, style: const TextStyle(color: SaldoColors.terracotta, fontSize: 13)))],
         const SizedBox(height: 18),
         FilledButton(onPressed: _saving ? null : _save, child: const Text('Save package')),
       ]);

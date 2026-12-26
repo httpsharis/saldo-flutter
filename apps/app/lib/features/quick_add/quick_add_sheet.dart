@@ -31,6 +31,7 @@ class _QuickAddBody extends StatefulWidget {
 
 class _QuickAddBodyState extends State<_QuickAddBody> {
   final _noteCtrl = TextEditingController(), _personCtrl = TextEditingController();
+  final _sheetFocusNode = FocusNode();
   late QuickAddMode _mode = widget.initialMode;
   String _expr = '', _category = 'Food';
   String? _walletId, _toWalletId, _selectedContactId, _selectedGroupId, _splitPayerId, _error;
@@ -54,7 +55,7 @@ class _QuickAddBodyState extends State<_QuickAddBody> {
   }
 
   @override
-  void dispose() { _noteCtrl.dispose(); _personCtrl.dispose(); super.dispose(); }
+  void dispose() { _noteCtrl.dispose(); _personCtrl.dispose(); _sheetFocusNode.dispose(); super.dispose(); }
 
   void _setMode(QuickAddMode next) => setState(() {
         _mode = next; _error = null;
@@ -168,8 +169,9 @@ class _QuickAddBodyState extends State<_QuickAddBody> {
             child: Container(
               decoration: const BoxDecoration(color: SaldoColors.surface, borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
               child: SafeArea(top: false, child: Focus(
-                onKeyEvent: (_, ev) {
-                  if (ev is! KeyDownEvent || FocusManager.instance.primaryFocus?.context?.widget is EditableText) return KeyEventResult.ignored;
+                focusNode: _sheetFocusNode, autofocus: true,
+                onKeyEvent: (node, ev) {
+                  if (ev is! KeyDownEvent || !node.hasPrimaryFocus) return KeyEventResult.ignored;
                   final ch = ev.character;
                   if (ch != null && RegExp(r'^[0-9.+\-*/=]$').hasMatch(ch)) { _tapKey(ch, ccy); return KeyEventResult.handled; }
                   if (ev.logicalKey == LogicalKeyboardKey.backspace) { _tapKey('⌫', ccy); return KeyEventResult.handled; }
@@ -196,7 +198,7 @@ class _QuickAddBodyState extends State<_QuickAddBody> {
                       ),
                       const SizedBox(height: 8),
                       ..._buildModeFields(ctx, ledger.state.accounts, people.state.contacts, people.state.groups, ccy, evalMinor),
-                      if (_error != null) ...[const SizedBox(height: 6), Text(_error!, style: const TextStyle(color: SaldoColors.terracotta, fontSize: 13))],
+                      if (_error != null) ...[const SizedBox(height: 6), Semantics(container: true, liveRegion: true, child: Text(_error!, style: const TextStyle(color: SaldoColors.terracotta, fontSize: 13)))],
                       const SizedBox(height: 8), _buildKeypad(ccy),
                     ]),
                   )),
@@ -308,7 +310,7 @@ class _QuickAddBodyState extends State<_QuickAddBody> {
                 excludeSemantics: true,
                 onTap: () => _tapKey(r[i], ccy),
                 child: Container(
-                  height: 44, alignment: Alignment.center,
+                  constraints: const BoxConstraints(minHeight: 44), padding: const EdgeInsets.symmetric(vertical: 8), alignment: Alignment.center,
                   decoration: BoxDecoration(color: '+-=⌫C'.contains(r[i]) ? SaldoColors.surfaceMuted : SaldoColors.canvas, borderRadius: BorderRadius.circular(14)),
                   child: r[i] == '⌫' ? const Icon(Icons.backspace_outlined, size: 18, color: SaldoColors.ink) : Text(r[i], style: SaldoText.numeral(TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: r[i] == '=' ? SaldoColors.emerald : SaldoColors.ink))),
                 ),

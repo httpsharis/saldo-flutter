@@ -106,12 +106,17 @@ Widget liveBadge() => Container(
 /// Warm stone monogram avatar for a person or group.
 Widget monogramAvatar(String name, {bool isGroup = false, Color? bg, Color? fg}) {
   final trimmed = name.trim();
-  return Container(
-    width: 42, height: 42, alignment: Alignment.center,
-    decoration: BoxDecoration(color: bg ?? SaldoColors.surfaceMuted, borderRadius: BorderRadius.circular(isGroup ? 14 : 999)),
-    child: isGroup
-        ? Icon(Icons.groups_outlined, size: 20, color: fg ?? SaldoColors.ink)
-        : Text(trimmed.isEmpty ? '?' : trimmed[0].toUpperCase(), style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: fg ?? SaldoColors.ink)),
+  return ExcludeSemantics(
+    child: Container(
+      width: 42, height: 42, alignment: Alignment.center, padding: const EdgeInsets.all(6),
+      decoration: BoxDecoration(color: bg ?? SaldoColors.surfaceMuted, borderRadius: BorderRadius.circular(isGroup ? 14 : 999)),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: isGroup
+            ? Icon(Icons.groups_outlined, size: 20, color: fg ?? SaldoColors.ink)
+            : Text(trimmed.isEmpty ? '?' : trimmed[0].toUpperCase(), style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: fg ?? SaldoColors.ink)),
+      ),
+    ),
   );
 }
 
@@ -138,9 +143,16 @@ class _UndoPeopleEntryBodyState extends State<_UndoPeopleEntryBody> {
   bool _saving = false;
   String? _error;
 
+  bool _isBlockedOtherCreator(String uid) {
+    if (widget.liveRec == null) return false;
+    final hasWallet = widget.entry.postings.any((p) => p.accountClass == AccountClass.asset || p.accountClass == AccountClass.liability);
+    return hasWallet && widget.entry.createdByUid != null && widget.entry.createdByUid!.isNotEmpty && widget.entry.createdByUid != uid;
+  }
+
   Future<void> _undo() async {
     if (_saving) return;
     final people = AppScope.peopleOf(context), ledger = AppScope.ledgerOf(context), auth = AppScope.authOf(context).state;
+    if (_isBlockedOtherCreator(auth.uid)) return;
     setState(() { _saving = true; _error = null; });
     try {
       if (widget.liveRec != null) {
@@ -161,24 +173,27 @@ class _UndoPeopleEntryBodyState extends State<_UndoPeopleEntryBody> {
   }
 
   @override
-  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(color: SaldoColors.canvas, borderRadius: BorderRadius.circular(16)),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(widget.entry.memo.isEmpty ? widget.entry.category : widget.entry.memo, style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 4),
-            Text(widget.subtitle, style: SaldoText.numeral(const TextStyle(fontSize: 13.5, color: SaldoColors.inkMuted))),
-          ]),
-        ),
-        const SizedBox(height: 12),
-        Text(widget.explanation, style: const TextStyle(fontSize: 13, color: SaldoColors.inkMuted)),
-        if (_error != null) ...[const SizedBox(height: 8), Text(_error!, style: const TextStyle(color: SaldoColors.terracotta, fontSize: 13))],
-        const SizedBox(height: 16),
-        Row(children: [
-          Expanded(child: OutlinedButton(onPressed: _saving ? null : () => Navigator.of(context).pop(), child: const Text('Keep'))),
-          const SizedBox(width: 10),
-          Expanded(child: FilledButton(style: FilledButton.styleFrom(backgroundColor: SaldoColors.terracotta), onPressed: _saving ? null : _undo, child: Text(_saving ? 'Undoing...' : widget.confirmLabel))),
+  Widget build(BuildContext context) {
+    final blocked = _isBlockedOtherCreator(AppScope.authOf(context).state.uid);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(color: SaldoColors.canvas, borderRadius: BorderRadius.circular(16)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(widget.entry.memo.isEmpty ? widget.entry.category : widget.entry.memo, style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 4),
+          Text(widget.subtitle, style: SaldoText.numeral(const TextStyle(fontSize: 13.5, color: SaldoColors.inkMuted))),
         ]),
-      ]);
+      ),
+      const SizedBox(height: 12),
+      Text(blocked ? 'Only the person who paid from their wallet can undo this entry.' : widget.explanation, style: TextStyle(fontSize: 13, color: blocked ? SaldoColors.terracotta : SaldoColors.inkMuted)),
+      if (_error != null) ...[const SizedBox(height: 8), Semantics(liveRegion: true, child: Text(_error!, style: const TextStyle(color: SaldoColors.terracotta, fontSize: 13)))],
+      const SizedBox(height: 16),
+      Row(children: [
+        Expanded(child: OutlinedButton(onPressed: _saving ? null : () => Navigator.of(context).pop(), child: const Text('Keep'))),
+        const SizedBox(width: 10),
+        Expanded(child: FilledButton(style: FilledButton.styleFrom(backgroundColor: SaldoColors.terracotta), onPressed: (_saving || blocked) ? null : _undo, child: Text(_saving ? 'Undoing...' : widget.confirmLabel))),
+      ]),
+    ]);
+  }
 }

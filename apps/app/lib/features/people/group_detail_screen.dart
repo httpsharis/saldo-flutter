@@ -160,13 +160,15 @@ class GroupDetailScreen extends StatelessWidget {
   }
 
   Widget _buildBillTile(BuildContext context, {required JournalEntry bill, required String ccy, required String Function(String) nameOf, required String selfId, SharedRecord? liveRec}) {
-    final billCcy = bill.postings.isNotEmpty ? bill.postings.first.currency : ccy, total = _billTotalMinor(bill), isSettle = bill.category.toLowerCase() == 'settlement';
-    final payerId = _inferPayerId(bill, selfId);
+    final billCcy = bill.postings.isNotEmpty ? bill.postings.first.currency : ccy, isSettle = bill.category.toLowerCase() == 'settlement';
+    final amt = _billAmountInfo(bill, isSettle: isSettle);
+    final payerId = _inferPayerId(bill, selfId, isLive: liveRec != null);
     final meta = '${nameOf(payerId)} paid · ${bill.category} · ${DateFormat('MMM d').format(bill.occurredAt.toLocal())}';
+    final amtStr = Money.formatCompactMinor(amt.amountMinor, currency: billCcy);
     return SaldoCard(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14), radius: 20,
       onTap: () => showUndoPeopleEntrySheet(
-        context, entry: bill, title: 'Undo group bill', subtitle: '$meta · ${Money.formatCompactMinor(total, currency: billCcy)}',
+        context, entry: bill, title: 'Undo group bill', subtitle: '$meta · ${amt.isNetSplit ? "Net split " : ""}$amtStr',
         confirmLabel: 'Undo bill', explanation: 'Undoing removes this bill from group balances and restores any linked wallet.', liveRec: liveRec,
       ),
       child: Row(children: [
@@ -178,18 +180,25 @@ class GroupDetailScreen extends StatelessWidget {
           Text(meta, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: SaldoColors.inkMuted)),
         ])),
         const SizedBox(width: 10),
-        Text(Money.formatCompactMinor(total, currency: billCcy), style: SaldoText.numeral(const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: SaldoColors.ink))),
+        Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+          Text(amtStr, style: SaldoText.numeral(const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: SaldoColors.ink))),
+          if (amt.isNetSplit) const Text('Net split', style: TextStyle(fontSize: 11, color: SaldoColors.inkMuted)),
+        ]),
       ]),
     );
   }
 
-  int _billTotalMinor(JournalEntry bill) {
+  ({int amountMinor, bool isNetSplit}) _billAmountInfo(JournalEntry bill, {required bool isSettle}) {
     final walletOut = bill.postings.where((p) => (p.accountClass == AccountClass.asset || p.accountClass == AccountClass.liability) && p.amountMinor < 0).fold(0, (s, p) => s - p.amountMinor);
-    return walletOut > 0 ? walletOut : bill.postings.where((p) => p.amountMinor > 0).fold(0, (s, p) => s + p.amountMinor);
+    if (walletOut > 0) return (amountMinor: walletOut, isNetSplit: false);
+    final posSum = bill.postings.where((p) => p.amountMinor > 0).fold(0, (s, p) => s + p.amountMinor);
+    return (amountMinor: posSum, isNetSplit: !isSettle && bill.postings.length >= 2);
   }
 
-  String _inferPayerId(JournalEntry bill, String selfId) {
-    if (bill.postings.any((p) => p.accountClass == AccountClass.asset || p.accountClass == AccountClass.liability)) return selfId;
+  String _inferPayerId(JournalEntry bill, String selfId, {required bool isLive}) {
+    if (bill.postings.any((p) => p.accountClass == AccountClass.asset || p.accountClass == AccountClass.liability)) {
+      return (isLive && bill.createdByUid != null && bill.createdByUid!.isNotEmpty) ? bill.createdByUid! : selfId;
+    }
     final top = bill.postings.where((p) => p.accountClass == AccountClass.counterparty && p.amountMinor > 0).firstOrNull;
     return top?.counterpartyId ?? top?.accountId.replaceFirst('person:', '') ?? selfId;
   }

@@ -133,15 +133,17 @@ class _SplitComposerBodyState extends State<_SplitComposerBody> {
     final useWallet = payer == target.selfId && _deductWallet;
     if (useWallet && (_walletId == null || _walletId!.isEmpty)) { setState(() => _error = 'Add a wallet first or keep outside wallets.'); return; }
 
+    final selectedGroupId = _selectedGroupId, mode = _mode, category = _category;
+    final memo = _memoCtrl.text.trim().isEmpty ? category : _memoCtrl.text.trim(), chosenWallet = useWallet ? _walletId : null;
+    final ids = List<String>.from(target.ids), names = Map<String, String>.from(target.names);
+    var resolvedPayer = payer;
+    final weights = <String, num>{
+      if (mode == SplitMode.exact) for (final id in ids) id: Money.parseToMinor(_exactCtrlFor(id).text.trim().isEmpty ? '0' : _exactCtrlFor(id).text, currency: target.ccy) ?? 0,
+      if (mode == SplitMode.percentage) for (final id in ids) id: double.tryParse(_pctCtrlFor(id).text.trim()) ?? 0.0,
+      if (mode == SplitMode.shares) for (final id in ids) id: _shareFor(id),
+    };
     setState(() { _saving = true; _error = null; });
     try {
-      final ids = List<String>.from(target.ids), names = Map<String, String>.from(target.names);
-      var resolvedPayer = payer;
-      final weights = <String, num>{
-        if (_mode == SplitMode.exact) for (final id in ids) id: Money.parseToMinor(_exactCtrlFor(id).text.trim().isEmpty ? '0' : _exactCtrlFor(id).text, currency: target.ccy) ?? 0,
-        if (_mode == SplitMode.percentage) for (final id in ids) id: double.tryParse(_pctCtrlFor(id).text.trim()) ?? 0.0,
-        if (_mode == SplitMode.shares) for (final id in ids) id: _shareFor(id),
-      };
       if (target.newTypedName != null) {
         final cp = await people.addContact(name: target.newTypedName!, currency: target.ccy);
         final idx = ids.indexOf('new:typed');
@@ -151,14 +153,13 @@ class _SplitComposerBodyState extends State<_SplitComposerBody> {
           if (weights.containsKey('new:typed')) weights[cp.id] = weights.remove('new:typed')!;
         }
       }
-      final memo = _memoCtrl.text.trim().isEmpty ? _category : _memoCtrl.text.trim(), chosenWallet = useWallet ? _walletId : null;
       if (target.liveGroup != null) {
-        final entry = buildLiveGroupEntry(groupId: target.liveGroup!.id, selfId: target.selfId, paidByMemberId: resolvedPayer, totalMinor: totalMinor, currency: target.ccy, category: _category, memo: memo, participantIds: ids, mode: _mode, weightsOrValues: weights, walletId: chosenWallet, createdByUid: auth.uid);
+        final entry = buildLiveGroupEntry(groupId: target.liveGroup!.id, selfId: target.selfId, paidByMemberId: resolvedPayer, totalMinor: totalMinor, currency: target.ccy, category: category, memo: memo, participantIds: ids, mode: mode, weightsOrValues: weights, walletId: chosenWallet, createdByUid: auth.uid);
         if (chosenWallet != null) await ledger.commitEntry(entry);
         await people.appendLiveSharedEntry(kind: 'group', targetId: target.liveGroup!.id, entry: entry);
       } else {
-        final groupId = _selectedGroupId ?? (await people.createLocalGroup(name: memo, memberIds: ids, memberNames: names, currency: target.ccy)).id;
-        await people.addGroupBill(groupId: groupId, selfId: target.selfId, paidByMemberId: resolvedPayer, totalMinor: totalMinor, currency: target.ccy, category: _category, memo: memo, participantIds: ids, mode: _mode, weightsOrValues: weights, walletId: chosenWallet);
+        final groupId = selectedGroupId ?? (await people.createLocalGroup(name: memo, memberIds: ids, memberNames: names, currency: target.ccy)).id;
+        await people.addGroupBill(groupId: groupId, selfId: target.selfId, paidByMemberId: resolvedPayer, totalMinor: totalMinor, currency: target.ccy, category: category, memo: memo, participantIds: ids, mode: mode, weightsOrValues: weights, walletId: chosenWallet);
       }
       if (mounted) Navigator.of(context).pop();
     } catch (e) {
@@ -174,7 +175,9 @@ class _SplitComposerBodyState extends State<_SplitComposerBody> {
     final totalMinor = Money.evaluateExpression(_amtCtrl.text, currency: target.ccy) ?? 0;
     final payer = (_payerId != null && target.ids.contains(_payerId)) ? _payerId! : target.selfId;
     final preview = _computePreview(totalMinor, target.ids, target.ccy);
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    return AbsorbPointer(
+      absorbing: _saving,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       _fieldLabel('Group or people'),
       Wrap(spacing: 8, runSpacing: 8, children: [
         for (final g in people.sharedGroups) saldoPill('${g.name} · Live', active: _selectedGroupId == g.id, onTap: () => setState(() => _selectedGroupId = _selectedGroupId == g.id ? null : g.id)),
@@ -211,13 +214,14 @@ class _SplitComposerBodyState extends State<_SplitComposerBody> {
       const SizedBox(height: 12),
       if (_mode != SplitMode.equal) ...[
         for (final id in target.ids) _buildModeInputRow(id, target.names[id] ?? id, target.ccy, preview.shares?[id]),
-        if (preview.statusText != null) Padding(padding: const EdgeInsets.only(top: 4, bottom: 8), child: Text(preview.statusText!, style: SaldoText.numeral(TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: preview.isValid ? SaldoColors.emerald : SaldoColors.terracotta)))),
+        if (preview.statusText != null) Padding(padding: const EdgeInsets.only(top: 4, bottom: 8), child: Semantics(liveRegion: true, child: Text(preview.statusText!, style: SaldoText.numeral(TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: preview.isValid ? SaldoColors.emerald : SaldoColors.terracotta))))),
       ],
       if (preview.shares != null) _buildPreviewBox(target.ids, target.names, preview.shares!, target.ccy),
-      if (_error != null) ...[const SizedBox(height: 10), Text(_error!, style: const TextStyle(color: SaldoColors.terracotta, fontSize: 13))],
+      if (_error != null) ...[const SizedBox(height: 10), Semantics(liveRegion: true, child: Text(_error!, style: const TextStyle(color: SaldoColors.terracotta, fontSize: 13)))],
       const SizedBox(height: 16),
       FilledButton(onPressed: _saving ? null : _save, child: Text(_saving ? 'Saving split...' : 'Save split')),
-    ]);
+      ]),
+    );
   }
 
   Widget _buildModeInputRow(String id, String name, String ccy, int? computedMinor) => Padding(
@@ -226,9 +230,9 @@ class _SplitComposerBodyState extends State<_SplitComposerBody> {
           Expanded(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: SaldoColors.ink))),
           const SizedBox(width: 8),
           if (_mode == SplitMode.exact)
-            SizedBox(width: 120, child: TextField(key: ValueKey('exact_$id'), controller: _exactCtrlFor(id), onChanged: (_) => setState(() => _error = null), keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: InputDecoration(hintText: '0', suffixText: Money.symbolFor(ccy), isDense: true, contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10))))
+            SizedBox(width: 120, child: Semantics(label: '$name exact amount ($ccy)', child: TextField(key: ValueKey('exact_$id'), controller: _exactCtrlFor(id), onChanged: (_) => setState(() => _error = null), keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: InputDecoration(hintText: '0', suffixText: Money.symbolFor(ccy), isDense: true, contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10)))))
           else if (_mode == SplitMode.percentage)
-            SizedBox(width: 100, child: TextField(key: ValueKey('pct_$id'), controller: _pctCtrlFor(id), onChanged: (_) => setState(() => _error = null), keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(hintText: '0', suffixText: '%', isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10))))
+            SizedBox(width: 100, child: Semantics(label: '$name percentage', child: TextField(key: ValueKey('pct_$id'), controller: _pctCtrlFor(id), onChanged: (_) => setState(() => _error = null), keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(hintText: '0', suffixText: '%', isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10)))))
           else
             Row(mainAxisSize: MainAxisSize.min, children: [
               if (computedMinor != null) Padding(padding: const EdgeInsets.only(right: 8), child: Text(Money.formatCompactMinor(computedMinor, currency: ccy), style: SaldoText.numeral(const TextStyle(fontSize: 12.5, color: SaldoColors.inkMuted)))),
